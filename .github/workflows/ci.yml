@@ -40,7 +40,6 @@ jobs:
       - uses: totto2727-org/monorepo/.github/actions/check-moonbit@main
         with:
           dev-shell: ci
-          run-lint: 'true'
 
   check:
     needs: [typescript, moonbit]

@@ -51,7 +51,7 @@ Keep `moonbit/README.mbt.md` as the source for Mooncakes.
 Keep `moonbit/README.md` as a relative link to `README.mbt.md`.
 From the repository root, run `nix develop .#ci -c moon fmt --check moonbit/README.mbt.md` to verify the README format.
 The root `moon.work` selects `moonbit/`, so the template's `setup-moonbit` and `check-moonbit` actions run from the repository root with `dev-shell: ci`.
-The shared check runs `lint.mbtx` when the workflow sets `run-lint: 'true'`.
+The shared check runs `lint.mbtx` from the repository root.
 Run module packaging and publication commands in `moonbit/`.
 After public API changes, regenerate `.mbti` files with `moon info`.
 Keep the shared fixtures and both bindings consistent when changing the request or cache contract.
