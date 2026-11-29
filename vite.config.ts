@@ -24,7 +24,7 @@ export default defineConfig({
   lint: {
     ...libraryPreset,
     env: { node: true },
-    ignorePatterns: [...ignorePatterns, 'typescript/examples/oxlint/sample.js'],
+    ignorePatterns,
     options: { ...libraryPreset.options, typeCheck: true },
   },
   pack: {

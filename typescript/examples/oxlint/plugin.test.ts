@@ -32,7 +32,7 @@ const prime = (
 }
 
 const primeCache = async (cacheDir: string): Promise<void> => {
-  const callback = "() => assert.equal('viewer', 'viewer')"
+  const callback = "() => {\n  assert.equal('viewer', 'viewer')\n}"
   const preflight = Effect.all([
     prime(cacheDir, requestForTestTitle('returns the administrator role', callback), 0.01),
     prime(cacheDir, requestForTestTitle('returns the viewer role', callback), 0.99),
@@ -44,7 +44,7 @@ const primeCache = async (cacheDir: string): Promise<void> => {
 const lintExample = (cacheDir: string): unknown => {
   const localOxlint = fileURLToPath(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')))
   // oxlint-disable-next-line node/no-sync -- Wait for the CLI's exit status and complete JSON output.
-  const result = spawnSync(process.execPath, [localOxlint, '-c', 'oxlint.json', '--format=json', 'sample.js'], {
+  const result = spawnSync(process.execPath, [localOxlint, '-c', 'oxlint.json', '--format=json', 'sample.ts'], {
     cwd: import.meta.dirname,
     encoding: 'utf8',
     // oxlint-disable-next-line node/no-process-env -- Preserve the host environment and supply the private fixture cache.
@@ -68,7 +68,7 @@ describe('real Oxlint visitor', () => {
           labels: [{ span: { line: 3 } }],
           message: 'The cached decision suggests this test title does not describe its assertion.',
         },
-        { labels: [{ span: { line: 5 } }], message: 'No usable cached test-title decision (cache-miss).' },
+        { labels: [{ span: { line: 11 } }], message: 'No usable cached test-title decision (cache-miss).' },
       ],
     })
   })

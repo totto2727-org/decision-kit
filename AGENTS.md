@@ -30,7 +30,7 @@ Keep pnpm as the only package manager and retain the 24-hour minimum release age
 When upgrading Vite+, update the catalog entry and both overrides to match `vp toolchain`.
 Use the shared `@totto2727/oxlint` library preset, including type-aware checks.
 Write TypeScript tests for the Vite+ test runner and MoonBit tests for Moon. Do not add a separate test runner or standalone JavaScript test scripts.
-The Oxlint sample source is a test fixture, not SDK source, and is checked by its own plugin test.
+The Oxlint sample is a TypeScript fixture for the plugin test.
 Keep Effect external to the ESM bundle.
 The SDK package exports the generated JavaScript and TypeScript declarations from `typescript/dist/`.
 The TypeScript check builds the package first so the Oxlint example can resolve the public declarations.
