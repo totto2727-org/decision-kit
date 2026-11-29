@@ -43,6 +43,17 @@ Run module packaging and publication commands in `moonbit/`.
 After public API changes, regenerate `.mbti` files with `moon info`.
 Keep the shared fixtures and both bindings consistent when changing the request or cache contract.
 
+Run the [recommended mbtlint preset](lint.mbtx) from the repository root with the script dependencies available from Mooncakes or a local Moon registry:
+
+```sh
+git ls-files -z -- '*.mbt' '*.mbtx' | xargs -0 nix develop .#moonbit-ci -c moon run lint.mbtx --
+```
+
+The script takes source paths as arguments and does not send source to an AI provider.
+For an unreleased mbtlint build, set `MOON_HOME` to the Moon home that contains its isolated registry.
+All recommended rules stay enabled.
+The script exempts three public API signatures to preserve existing positional calls and two test inputs that require unpaired UTF-16 surrogates.
+
 ## CI and registry policy
 
 The TypeScript setup follows `template-vite-plus-lib`.

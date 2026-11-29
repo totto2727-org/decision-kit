@@ -1,0 +1,67 @@
+---
+import {
+  "moonbitlang/async@0.22.9",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/env",
+  "totto2727/mbtlint@0.1.0/core",
+  "totto2727/mbtlint@0.1.0/preset",
+  "totto2727/mbtlint@0.1.0/rule",
+}
+---
+
+fn except_report_lines(
+  rule : @core.Rule,
+  exceptions : ReadOnlyArray[(StringView, String, StringView)],
+  revision~ : String,
+) -> @core.Rule {
+  rule.filter_reports((ctx, loc) => {
+    let path = ctx.path.strip_prefix("./").unwrap_or(ctx.path[:])
+    guard ctx.text(loc) is Some(span) &&
+      ctx.source.split("\n").nth(loc.start.lnum - 1) is Some(line) else {
+      true
+    }
+    !exceptions.contains((path, span, line))
+  }, revision~)
+}
+
+fn lint_config() -> @core.Config {
+  // Preserve the first positional argument of these public APIs.
+  let labels = except_report_lines(
+    @rule.prefer_labelled_parameters(),
+    [
+      ("moonbit/cache.mbt", "read_cached", "pub async fn read_cached("),
+      ("moonbit/remote.mbt", "new", "pub fn Remote::new("),
+      ("moonbit/resolve.mbt", "resolve", "pub async fn resolve("),
+    ],
+    revision="decision-kit-public-api-1",
+  )
+  // The checked slice APIs cannot create the unpaired surrogates this test needs.
+  let unsafe_operations = except_report_lines(
+    @rule.no_unsafe_operations(),
+    [
+      (
+        "moonbit/test/predicate_test.mbt", "unsafe_substring",
+        "      \"🌙\".unsafe_substring(start=0, end=1),",
+      ),
+      (
+        "moonbit/test/predicate_test.mbt", "unsafe_substring",
+        "      \"🌙\".unsafe_substring(start=1, end=2),",
+      ),
+    ],
+    revision="decision-kit-surrogate-fixtures-1",
+  )
+  @preset.recommended()
+  .with_rule(labels, severity=Error)
+  .with_rule(unsafe_operations, severity=Error)
+}
+
+async fn main {
+  let app = @core.engine(lint_config())
+  app.run() catch {
+    @core.LintFailed(_) => @env.exit(1)
+    err => {
+      @debug.debug(err)
+      @env.exit(2)
+    }
+  }
+}
