@@ -1,121 +1,103 @@
-# Decision Kit for Node.js
+# Decision Kit for TypeScript
 
-Decision Kit resolves a single OpenAI Decisions predicate or Jev Noul through a direct service endpoint, Cloudflare AI Gateway, or a trusted proxy.
-Each route returns a probability that application code can interpret.
-The library requires Node.js 24 or later and Effect 4.
+Use Decision Kit to read or request a probability from OpenAI Decisions or Jev in a Node.js application.
+
+## Usage
+
+Replace `cacheDir` with the path to a private cache directory.
+This example reads the local cache without a token or a network connection.
 
 ```ts
 import { createDecisionClient, type PredicateRequest } from '@totto2727/decision-kit'
 import { Effect } from 'effect'
 
-const openai = {
-  endpoint: 'https://gateway.ai.cloudflare.com/v1/ACCOUNT/GATEWAY/openai/decisions',
-  scope: 'team-a:lint-service',
+const request = {
+  endpoint: 'https://api.openai.com/v1/decisions',
+  scope: 'team-a',
   model: 'gpt-6-luna',
   name: 'accurate',
-  instructions: 'Does the title describe what the test body asserts?',
-  input: 'Title: returns the administrator role\nAssertion: expected role is viewer',
+  instructions: 'Does the test title describe its assertion?',
+  input: 'Title: returns zero. Assertion: result == 0.',
 } satisfies PredicateRequest
 
 const cacheDir = '/path/to/private/cache'
 const client = createDecisionClient({ cacheDir, ttlSeconds: 3600 })
-const lookup = client.lookup(openai)
-const result = await Effect.runPromise(Effect.result(lookup))
+const result = await Effect.runPromise(
+  Effect.match(client.lookup(request), {
+    onSuccess: (probability) => probability,
+    onFailure: (error) => error.code,
+  }),
+)
 ```
 
-Both `lookup(request)` and `resolve(request)` return a lazy `Effect.Effect<number, DecisionError>`.
-Creating the effect does not read or write the cache and does not contact a provider.
-The application decides when to execute the effect and how to handle its typed failure channel.
-Missing, expired, or future-dated records fail with `code: 'cache-miss'`.
-Malformed records and I/O failures have separate codes and are not silently overwritten.
-Treat unavailable evidence differently from a low probability.
+`result` is the cached probability on success.
+If the entry is missing, expired, or dated in the future, `result` is `'cache-miss'`.
 
-`lookup` is always cache-only, including on a client configured for remote resolution.
-`resolve` is also cache-only by default.
-To populate the cache, opt in with `mode: 'remote'` and run `resolve` outside the synchronous lint visitor.
-Supply a bearer token authorized for the route you select.
+## Key features
+
+- Run cache and remote operations as Effect values with typed errors.
+- Use direct provider URLs, Cloudflare AI Gateway, or a trusted HTTPS proxy.
+- Share local cache entries with the MoonBit library.
+
+## Prerequisites
+
+- **Node.js**: Version 24 or later in an ESM project.
+- **Effect**: Version 4.
+- **Vite+**: The setup command uses `vp`.
+
+## Setup
+
+Install the library and Effect with Vite+:
+
+```bash
+vp add @totto2727/decision-kit effect@^4
+```
+
+## API
+
+| API                             | Result                                                                                        |
+| ------------------------------- | --------------------------------------------------------------------------------------------- |
+| `createDecisionClient(options)` | A client with `lookup(request)` and `resolve(request)` operations.                            |
+| `client.lookup(request)`        | A cache-only `Effect.Effect<number, DecisionError>`.                                          |
+| `client.resolve(request)`       | An `Effect.Effect<number, DecisionError>` that reads the cache first.                         |
+| `lookupSync(client, request)`   | A synchronous cache-only `Result.Result<number, DecisionError>`.                              |
+| `predicateKey(request)`         | The [local cache key](https://github.com/totto2727-org/decision-kit/blob/main/docs/cache.md). |
+
+Creating an Effect does not read or write the cache or contact a provider.
+Invalid records and filesystem errors fail with codes other than `'cache-miss'`.
+
+### Remote resolution
+
+`resolve` is cache-only unless you set `mode: 'remote'`.
+On a cache miss, a remote client sends the full input to the selected URL.
+Provide a token for that URL in `OPENAI_API_KEY` before you run this example.
+Use `cacheDir` and `request` from [Usage](#usage).
 
 ```ts
-const token = process.env.CLOUDFLARE_AI_GATEWAY_API_KEY
-if (!token) throw new Error('Configure a Cloudflare token for the selected route.')
+const token = process.env.OPENAI_API_KEY
+if (!token) throw new Error('Set OPENAI_API_KEY.')
+
 const remote = createDecisionClient({ cacheDir, ttlSeconds: 3600, mode: 'remote', token })
-const probability = await Effect.runPromise(remote.resolve(openai))
+const probability = await Effect.runPromise(remote.resolve(request))
 ```
 
-### Endpoints and credentials
+For Jev, set `provider: 'jev'` in the request.
+Use `model: 'typesafe/jev'` and set `gatewayId` for Workers AI.
+Use `model: 'jev-latest'`, `'jev-preview'`, or a Jev version for System One without `gatewayId`.
+See [remote requests](https://github.com/totto2727-org/decision-kit/blob/main/docs/remote.md) for URLs, credentials, and `remoteCache`.
 
-Set `request.endpoint` to the complete POST URL, including its path.
-Decision Kit does not append a provider path.
-The standard routes below do not require a separate `endpoint` in the client options.
+### Synchronous Oxlint hosts
 
-| Protocol            | Standard URL                                                            | Request settings                                                                                                         | Bearer header                            |
-| ------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
-| OpenAI Decisions    | `https://gateway.ai.cloudflare.com/v1/ACCOUNT/GATEWAY/openai/decisions` | Omit `provider` or set `provider: 'openai-decisions'`.                                                                   | `cf-aig-authorization`                   |
-| OpenAI Decisions    | `https://api.openai.com/v1/decisions`                                   | Omit `provider` or set `provider: 'openai-decisions'`.                                                                   | `Authorization`                          |
-| Workers AI Jev      | `https://api.cloudflare.com/client/v4/accounts/ACCOUNT/ai/run`          | Set `provider: 'jev'`, `model: 'typesafe/jev'`, and `gatewayId`.                                                         | `Authorization` with `cf-aig-gateway-id` |
-| TypeSafe System One | `https://api.typesafe.ai/v1/systemone`                                  | Set `provider: 'jev'` and `model: 'jev-latest'`, `'jev-preview'`, or a version such as `'jev-1.14.0'`. Omit `gatewayId`. | `Authorization`                          |
+Use `lookupSync` when a rule cannot run an asynchronous Effect.
+Prepare results before the lint run if you need remote resolution.
+Use the same request fields and input text to write and read an entry.
+Report a cache miss separately from a low probability.
+See the [Oxlint plugin](https://github.com/totto2727-org/decision-kit/blob/main/typescript/examples/oxlint/plugin.ts) for an example.
 
-For any other URL, pass the trusted complete URL as `endpoint` to `createDecisionClient` as well as in the request.
-Set the client's endpoint from trusted application configuration, not from an untrusted request.
-When a client has a pinned endpoint, the request URL must match it exactly, even for a standard route.
-Use a lowercase ASCII DNS hostname, an optional port, and a slash-prefixed path.
-Pinned URLs cannot include IP literals, user information, query strings, fragments, whitespace, percent escapes, doubled slashes, or `.` and `..` path segments.
-Use a separate pinned client for each credential when requests can select endpoints.
-Remote resolution never follows redirects or switches providers or models after failure.
+## Development
 
-For a provider-native `https://gateway.ai.cloudflare.com/` route using a stored provider key, set `token` to the Cloudflare Gateway token.
-Decision Kit sends it in `cf-aig-authorization`.
-If the route requires a separate provider key, set `token` to the provider key and `gatewayToken` to the Cloudflare Gateway token.
-Decision Kit sends both `Authorization` and `cf-aig-authorization` only to the provider-native Cloudflare authority.
-See [Cloudflare AI Gateway authentication](https://developers.cloudflare.com/ai-gateway/configuration/authentication/index.md).
+For development commands, see [AGENTS.md](https://github.com/totto2727-org/decision-kit/blob/main/AGENTS.md).
 
-This example sends a System One request through a trusted proxy with a custom path.
+## License
 
-```ts
-const endpoint = 'https://decisions.example.com/custom/jev'
-const jev = {
-  ...openai,
-  provider: 'jev',
-  endpoint,
-  model: 'jev-latest',
-} satisfies PredicateRequest
-
-const token = process.env.TYPESAFE_API_KEY
-if (!token) throw new Error('Configure a token for the TypeSafe route.')
-const remote = createDecisionClient({ cacheDir, endpoint, ttlSeconds: 3600, mode: 'remote', token })
-const probability = await Effect.runPromise(remote.resolve(jev))
-```
-
-### Cache controls
-
-Use a private cache directory and a nonsecret `scope` that separates authorization contexts that must not share decisions.
-Update the scope when effective authorization changes, not when an equivalent token rotates.
-Remote resolution sends the question and input to the endpoint only on a local miss.
-Set `remoteCache: 'cloudflare'` to send `cf-aig-cache-key`, `cf-aig-cache-ttl`, and `cf-aig-skip-cache`.
-Set `remoteCache: 'none'` to omit these headers.
-If omitted, the policy is `'cloudflare'` for the standard Cloudflare routes and `'none'` for direct and custom endpoints.
-This option does not change authentication, the local cache key, or local cache behavior.
-
-`predicateKey(request)` returns the lowercase SHA-256 v1 digest shared with MoonBit.
-The OpenAI digest retains its original framing.
-The Workers AI Jev digest retains its own domain tag and includes `gatewayId` after `endpoint`.
-System One Jev uses a separate domain tag and does not include a Gateway ID.
-See the [shared cache contract](../README.md#interoperable-cache) for the exact field order.
-The TTL must be an integer from 60 to 2,592,000 seconds.
-The cache stores only the version, key, timestamps, and probability.
-
-## Synchronous Oxlint hosts
-
-The [Oxlint example](examples/oxlint/) uses `lookupSync(client, request)`, which executes the cache-only effect and returns `Result.Result<number, DecisionError>` synchronously.
-Its visitor reports suspected title mismatches and unavailable evidence separately.
-Use the same request fields and source extraction for the process that populates the cache and the visitor that reads it.
-
-Run this command at the repository root to build the SDK and run the Vitest tests with mock transports and a real Oxlint process:
-
-```sh
-vp run test
-```
-
-To run only the Oxlint test, use `vp run test:oxlint`.
-Set `OXLINT_BIN` to use a particular executable.
-The tests do not make live requests.
+[MIT](https://github.com/totto2727-org/decision-kit/blob/main/LICENSE)

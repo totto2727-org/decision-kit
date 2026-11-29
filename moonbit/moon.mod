@@ -8,7 +8,7 @@ license = "MIT"
 
 description = "Cache-first predicates for OpenAI Decisions and TypeSafe Jev"
 
-readme = "README.md"
+readme = "README.mbt.md"
 
 preferred_target = "native"
 

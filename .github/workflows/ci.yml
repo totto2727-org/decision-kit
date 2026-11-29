@@ -1,5 +1,8 @@
 name: CI
 
+# Keep this trigger when creating a project from the template.
+# Change it only for an explicit user request or a demonstrated project requirement.
+# Do not replace main-push publication with tag or release triggers.
 on:
   push:
     branches: [main]
@@ -18,7 +21,7 @@ jobs:
         with:
           dev-shell: ci
       - uses: totto2727-org/monorepo/.github/actions/setup-typescript@main
-      - name: Verify TypeScript library and Oxlint example
+      - name: Verify Vite+ project
         run: |
           eval "$(nix print-dev-env "$GITHUB_WORKSPACE#ci")"
           vp run ci
@@ -37,6 +40,7 @@ jobs:
       - uses: totto2727-org/monorepo/.github/actions/check-moonbit@main
         with:
           dev-shell: moonbit-ci
+          run-lint: 'true'
 
   check:
     needs: [typescript, moonbit]

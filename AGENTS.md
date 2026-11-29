@@ -22,6 +22,7 @@ vp run ci
 The root Nix shell supplies nixfmt and enables local Git hooks through `vp config`.
 Use `nix develop .#ci` for the hook-free shell.
 Run `vp run check`, `vp run test`, `vp run build`, `vp run package`, or `vp run test:oxlint` for individual checks.
+Set `OXLINT_BIN` to test a specific Oxlint executable.
 Use `vp run fix` for formatting and supported lint fixes.
 For offline interoperability with a local `mbtlint` checkout, run `MBTLINT_DIR=/path/to/mbtlint nix develop .#moonbit-ci -c vp run test:mbtlint` as described in the [example](examples/mbtlint/README.md).
 
@@ -37,8 +38,11 @@ The TypeScript check builds the package first so the Oxlint example can resolve 
 
 ## MoonBit development
 
-Use the [MoonBit library instructions](moonbit/README.md) for module-specific commands.
+Keep `moonbit/README.mbt.md` as the source for Mooncakes.
+Keep `moonbit/README.md` as a relative link to `README.mbt.md`.
+From the repository root, run `nix develop .#moonbit-ci -c moon fmt --check moonbit/README.mbt.md` to verify the README format.
 The root `moon.work` selects `moonbit/`, so the template's `setup-moonbit` and `check-moonbit` actions run from the repository root with `dev-shell: moonbit-ci`.
+The shared check runs `lint.mbtx` when the workflow sets `run-lint: 'true'`.
 Run module packaging and publication commands in `moonbit/`.
 After public API changes, regenerate `.mbti` files with `moon info`.
 Keep the shared fixtures and both bindings consistent when changing the request or cache contract.
