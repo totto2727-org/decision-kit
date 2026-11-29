@@ -19,6 +19,7 @@ fn openai_probability(
 }
 
 ///|
+/// Read the cache first. Use the supplied remote only on a cache miss.
 pub async fn resolve(
   request : PredicateRequest,
   cache_dir~ : String,
@@ -55,6 +56,6 @@ pub async fn resolve(
     JevSystemOne => jev_systemone_probability(request, json)
   }
   let written_at = now.unwrap_or_else(epoch_seconds)
-  write_cache(request, cache_dir, ttl, written_at, probability)
+  write_cache(request~, cache_dir~, ttl~, now=written_at, probability~)
   probability
 }

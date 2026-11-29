@@ -212,7 +212,7 @@ async test "cache-only validates timestamps, probability, key and the caller TTL
 async test "resolve rejects fallback routes, redirects, bad credentials, and invalid Decisions responses" {
   let cache_dir = @fs.tmpdir(prefix="decision-kit")
   defer @fs.rmdir(cache_dir, recursive=true)
-  let redirect = @decision_kit.Remote::new("test-token", transport=fn(_, _, _) {
+  let redirect = @decision_kit.Remote::new("test-token", transport=(_, _, _) => {
     (302, b"")
   })
   for
@@ -283,7 +283,7 @@ async test "resolve rejects fallback routes, redirects, bad credentials, and inv
       b"{\"model\":\"gpt-6-luna\",\"answers\":[{\"name\":\"accurate\",\"type\":\"predicate\",\"probability\":-1}]}",
       b"{\"model\":\"gpt-6-luna\",\"answers\":[{\"name\":\"accurate\",\"type\":\"predicate\",\"probability\":\"1\"}]}",
     ] {
-    let remote = @decision_kit.Remote::new("test-token", transport=fn(_, _, _) {
+    let remote = @decision_kit.Remote::new("test-token", transport=(_, _, _) => {
       (200, body)
     })
     guard capture(async fn() {

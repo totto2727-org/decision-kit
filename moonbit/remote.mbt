@@ -1,7 +1,9 @@
 ///|
+/// Send a request with its headers and JSON body and return the status and response bytes.
 pub type Transport = async (String, Map[String, String], Json) -> (Int32, Bytes)
 
 ///|
+/// Select whether remote requests send Cloudflare AI Gateway cache headers.
 pub(all) enum RemoteCache {
   None
   Cloudflare
@@ -33,6 +35,7 @@ async fn gateway_post(
 }
 
 ///|
+/// Configure credentials, endpoint trust, and transport for remote requests.
 pub fn Remote::new(
   token : String,
   endpoint? : String,
@@ -78,12 +81,13 @@ fn validate_pinned_endpoint(endpoint : String) -> Unit raise PredicateError {
     authority
   }
   guard host.length() <= 253 else { raise InvalidEndpoint }
-  let mut last_label : StringView = ""
-  for label in host.split(".") {
+  let last_label = for label in host.split("."); last = ("" : StringView) {
     guard label =~ re"^[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?$" else {
       raise InvalidEndpoint
     }
-    last_label = label
+    continue label
+  } nobreak {
+    last
   }
   guard last_label =~ re"^[a-z][a-z0-9\-]*$" && !path.contains("//") else {
     raise InvalidEndpoint

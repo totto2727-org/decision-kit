@@ -38,13 +38,13 @@ async test "Jev sends one authenticated Noul question and reuses only the matchi
   let cache_dir = @fs.tmpdir(prefix="decision-kit")
   defer @fs.rmdir(cache_dir, recursive=true)
   let request = jev_request()
-  let mut calls = 0
+  let calls = @ref.Ref(0)
   let remote = @decision_kit.Remote::new("test-token", transport=fn(
     url,
     headers,
     body,
   ) raise {
-    calls += 1
+    calls.val += 1
     @assertions.assert_eq(url, jev_endpoint)
     @assertions.assert_eq(headers, {
       "authorization": "Bearer test-token",
@@ -85,7 +85,7 @@ async test "Jev sends one authenticated Noul question and reuses only the matchi
     @decision_kit.resolve(request, cache_dir~, ttl=60, now=1059, remote~),
     content="0",
   )
-  @assertions.assert_eq(calls, 1)
+  @assertions.assert_eq(calls.val, 1)
   let other_gateway = jev_request(gateway_id="other")
   guard capture(async fn() {
       @decision_kit.read_cached(other_gateway, cache_dir~, ttl=60, now=1059)
@@ -148,7 +148,7 @@ async test "Jev rejects credential destinations, incomplete jobs and invalid ans
       b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"result\":{\"model\":\"jev-1.13.0\",\"answers\":{\"accurate\":{\"type\":\"score\",\"noul\":0}}}}}",
       b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"result\":{\"model\":\"typesafe/jev\",\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":0}}}}}",
     ] {
-    let remote = @decision_kit.Remote::new("test-token", transport=fn(_, _, _) {
+    let remote = @decision_kit.Remote::new("test-token", transport=(_, _, _) => {
       (200, body)
     })
     guard capture(async fn() {

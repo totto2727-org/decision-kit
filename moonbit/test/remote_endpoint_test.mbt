@@ -87,9 +87,9 @@ test "a separate Gateway token must be a single bearer value" {
 async test "unknown endpoints require a pin and a pin overrides standard endpoint trust" {
   let cache_dir = @fs.tmpdir(prefix="decision-kit")
   defer @fs.rmdir(cache_dir, recursive=true)
-  let mut calls = 0
+  let calls = @ref.Ref(0)
   let transport : @decision_kit.Transport = fn(_, _, _) {
-    calls += 1
+    calls.val += 1
     (200, success)
   }
   let pins = [
@@ -126,7 +126,7 @@ async test "unknown endpoints require a pin and a pin overrides standard endpoin
       fail("Expected endpoint rejection before transport: \{url}")
     }
   }
-  @assertions.assert_eq(calls, 0)
+  @assertions.assert_eq(calls.val, 0)
 }
 
 ///|
@@ -135,7 +135,7 @@ async test "OpenAI pin preserves the full proxy path and caching controls only r
   defer @fs.rmdir(cache_dir, recursive=true)
   let request = request(endpoint=pinned_proxy)
   let key = request.key()
-  let mut calls = 0
+  let calls = @ref.Ref(0)
   let policies : Array[@decision_kit.RemoteCache?] = [
     None,
     Some(@decision_kit.RemoteCache::Cloudflare),
@@ -147,7 +147,7 @@ async test "OpenAI pin preserves the full proxy path and caching controls only r
       endpoint=pinned_proxy,
       remote_cache?=policy,
       transport=fn(url, headers, body) raise {
-        calls += 1
+        calls.val += 1
         @assertions.assert_eq(url, pinned_proxy)
         let expected = {
           "authorization": "Bearer test-token",
@@ -176,7 +176,7 @@ async test "OpenAI pin preserves the full proxy path and caching controls only r
       "\{key}.json",
     ])
   }
-  @assertions.assert_eq(calls, 3)
+  @assertions.assert_eq(calls.val, 3)
 }
 
 ///|

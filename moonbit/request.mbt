@@ -1,4 +1,5 @@
 ///|
+/// Report invalid requests, cache failures, and remote failures.
 #derive(Debug)
 pub(all) suberror PredicateError {
   InvalidUnicode(String)
@@ -41,25 +42,25 @@ fn encode_scalar_string(
   field : String,
   value : String,
 ) -> Bytes raise PredicateError {
-  let mut pending_high = false
-  for i in 0..<value.length() {
+  let pending_high = for i in 0..<value.length(); pending_high = false {
     let unit = value.at(i).to_int()
     if pending_high {
       guard unit >= 0xDC00 && unit <= 0xDFFF else {
         raise InvalidUnicode(field)
       }
-      pending_high = false
-    } else if unit >= 0xD800 && unit <= 0xDBFF {
-      pending_high = true
-    } else if unit >= 0xDC00 && unit <= 0xDFFF {
-      raise InvalidUnicode(field)
+      continue false
     }
+    guard unit < 0xDC00 || unit > 0xDFFF else { raise InvalidUnicode(field) }
+    continue unit >= 0xD800 && unit <= 0xDBFF
+  } nobreak {
+    pending_high
   }
   guard !pending_high else { raise InvalidUnicode(field) }
   @utf8.encode(value)
 }
 
 ///|
+/// Construct an OpenAI Decisions predicate request.
 pub fn PredicateRequest::new(
   endpoint~ : String,
   scope~ : String,
@@ -69,7 +70,7 @@ pub fn PredicateRequest::new(
   input~ : String,
 ) -> PredicateRequest raise PredicateError {
   predicate_request(
-    OpenAI,
+    protocol=OpenAI,
     endpoint~,
     scope~,
     model~,
@@ -80,6 +81,7 @@ pub fn PredicateRequest::new(
 }
 
 ///|
+/// Construct a Jev predicate request. Supply a Gateway ID for Workers AI.
 pub fn PredicateRequest::jev(
   endpoint~ : String,
   scope~ : String,
@@ -105,7 +107,7 @@ pub fn PredicateRequest::jev(
     }
   }
   predicate_request(
-    protocol,
+    protocol~,
     endpoint~,
     scope~,
     model~,
@@ -117,7 +119,7 @@ pub fn PredicateRequest::jev(
 
 ///|
 fn predicate_request(
-  protocol : Protocol,
+  protocol~ : Protocol,
   endpoint~ : String,
   scope~ : String,
   model~ : String,
@@ -155,11 +157,13 @@ fn predicate_request(
 }
 
 ///|
+/// Return the lowercase SHA-256 cache key for this request.
 pub fn PredicateRequest::key(self : PredicateRequest) -> String {
   self.cache_key
 }
 
 ///|
+/// Return the JSON request body in the selected provider's format.
 pub fn PredicateRequest::body(self : PredicateRequest) -> Json {
   match self.protocol {
     OpenAI => openai_body(self)

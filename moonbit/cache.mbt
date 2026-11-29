@@ -35,10 +35,10 @@ fn cache_path(request : PredicateRequest, cache_dir : String) -> String {
 
 ///|
 fn cached_probability(
-  record : Json,
-  request : PredicateRequest,
-  ttl : Int32,
-  now : Int64,
+  record~ : Json,
+  request~ : PredicateRequest,
+  ttl~ : Int32,
+  now~ : Int64,
 ) -> Double raise PredicateError {
   guard record is Object(fields) &&
     fields.get("version") is Some(Number(1.0, ..)) &&
@@ -64,6 +64,7 @@ fn parse_json(bytes : Bytes) -> Json raise {
 }
 
 ///|
+/// Return an unexpired cached probability without making a network request.
 pub async fn read_cached(
   request : PredicateRequest,
   cache_dir~ : String,
@@ -91,16 +92,16 @@ pub async fn read_cached(
   let record = parse_json(bytes) catch {
     _ => raise PredicateError::InvalidCache
   }
-  cached_probability(record, request, ttl, now)
+  cached_probability(record~, request~, ttl~, now~)
 }
 
 ///|
 async fn write_cache(
-  request : PredicateRequest,
-  cache_dir : String,
-  ttl : Int32,
-  now : Int64,
-  probability : Double,
+  request~ : PredicateRequest,
+  cache_dir~ : String,
+  ttl~ : Int32,
+  now~ : Int64,
+  probability~ : Double,
 ) -> Unit {
   let expires = now + ttl.to_int64()
   validate_time(expires)

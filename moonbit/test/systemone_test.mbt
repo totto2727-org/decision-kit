@@ -179,7 +179,7 @@ async test "responses cannot cross wire protocols or replace an explicitly reque
   ]
   for pair in invalid {
     let (request, body) = pair
-    let remote = @decision_kit.Remote::new("test-token", transport=fn(_, _, _) {
+    let remote = @decision_kit.Remote::new("test-token", transport=(_, _, _) => {
       (200, body)
     })
     guard capture(async fn() {
