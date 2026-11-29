@@ -52,6 +52,8 @@ importers:
         specifier: 'catalog:'
         version: 1.7.0(@types/node@24.19.2)(@vitest/ui@5.1.0)(typescript@7.0.2)
 
+  moonbit: {}
+
   typescript:
     dependencies:
       effect:

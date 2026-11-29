@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { createDecisionClient } from '@totto2727/decision-kit'
 import type { DecisionError, PredicateRequest } from '@totto2727/decision-kit'
-import { Effect, Predicate } from 'effect'
+import { Effect } from 'effect'
 import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { requestForTestTitle } from './plugin.ts'
@@ -43,12 +43,8 @@ const primeCache = async (cacheDir: string): Promise<void> => {
 
 const lintExample = (cacheDir: string): unknown => {
   const localOxlint = fileURLToPath(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')))
-  // oxlint-disable-next-line node/no-process-env -- Allow a caller-selected binary for the real CLI check.
-  const override = process.env['OXLINT_BIN']
-  const args = ['-c', 'oxlint.json', '--format=json', 'sample.js']
-  const command = Predicate.isNullish(override) ? [localOxlint, ...args] : args
   // oxlint-disable-next-line node/no-sync -- Wait for the CLI's exit status and complete JSON output.
-  const result = spawnSync(override ?? process.execPath, command, {
+  const result = spawnSync(process.execPath, [localOxlint, '-c', 'oxlint.json', '--format=json', 'sample.js'], {
     cwd: import.meta.dirname,
     encoding: 'utf8',
     // oxlint-disable-next-line node/no-process-env -- Preserve the host environment and supply the private fixture cache.

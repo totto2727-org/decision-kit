@@ -58,28 +58,20 @@ export default defineConfig({
         command: 'vp check --fix',
       },
       package: {
-        command: 'vp pm pack --pack-destination ../tmp',
+        cache: { output: ['tmp/totto2727-decision-kit-*.tgz'] },
+        command: 'pnpm pack --pack-destination ../tmp',
         cwd: 'typescript',
         dependsOn: ['build'],
       },
       test: {
-        cache: { env: ['MBTLINT_DIR', 'OXLINT_BIN'] },
         command: 'vp test run',
         dependsOn: ['build'],
       },
-      'test:mbtlint': {
-        cache: false,
-        command: [
-          'test -n "$MBTLINT_DIR" || (echo "Set MBTLINT_DIR to the local mbtlint checkout." >&2; exit 1)',
-          'vp test run examples/mbtlint/interop.test.ts',
-        ],
-      },
       'test:oxlint': {
-        cache: { env: ['OXLINT_BIN'] },
         command: 'vp test run typescript/examples/oxlint/plugin.test.ts',
         dependsOn: ['build'],
       },
     },
   },
-  test: { include: ['typescript/**/*.test.ts', 'examples/**/*.test.ts'] },
+  test: { include: ['typescript/**/*.test.ts'] },
 })

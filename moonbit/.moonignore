@@ -1,0 +1,6 @@
+/.mooncakes/
+/_build/
+/target/
+/test/pkg.generated.mbti
+/package.json
+/vite.config.ts

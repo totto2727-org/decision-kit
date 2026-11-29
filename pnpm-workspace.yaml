@@ -1,4 +1,5 @@
 packages:
+  - moonbit
   - typescript
 
 catalog:

@@ -6,5 +6,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["examples/**/*.ts", "typescript/**/*.ts", "vite.config.ts"]
+  "include": ["moonbit/vite.config.ts", "typescript/**/*.ts", "vite.config.ts"]
 }
