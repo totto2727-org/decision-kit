@@ -36,6 +36,7 @@ async fn gateway_post(
 
 ///|
 /// Configure credentials, endpoint trust, and transport for remote requests.
+// mbtlint-ignore-next-line prefer-labelled-parameters -- Preserve the positional token in the public API.
 pub fn Remote::new(
   token : String,
   endpoint? : String,

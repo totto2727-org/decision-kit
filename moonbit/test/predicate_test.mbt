@@ -59,7 +59,9 @@ test "missing authorization scope cannot select a shared cache entry" {
 test "predicate input rejects isolated high and low UTF-16 surrogates" {
   for
     input in [
+      // mbtlint-ignore-next-line no-unsafe-operations -- Create an isolated high UTF-16 surrogate for this test.
       "🌙".unsafe_substring(start=0, end=1),
+      // mbtlint-ignore-next-line no-unsafe-operations -- Create an isolated low UTF-16 surrogate for this test.
       "🌙".unsafe_substring(start=1, end=2),
     ] {
     let result = Ok(request(input~)) catch { err => Err(err) }

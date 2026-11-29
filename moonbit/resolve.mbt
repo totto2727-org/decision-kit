@@ -20,6 +20,7 @@ fn openai_probability(
 
 ///|
 /// Read the cache first. Use the supplied remote only on a cache miss.
+// mbtlint-ignore-next-line prefer-labelled-parameters -- Preserve the positional request in the public API.
 pub async fn resolve(
   request : PredicateRequest,
   cache_dir~ : String,

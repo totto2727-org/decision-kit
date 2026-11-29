@@ -65,6 +65,7 @@ fn parse_json(bytes : Bytes) -> Json raise {
 
 ///|
 /// Return an unexpired cached probability without making a network request.
+// mbtlint-ignore-next-line prefer-labelled-parameters -- Preserve the positional request in the public API.
 pub async fn read_cached(
   request : PredicateRequest,
   cache_dir~ : String,

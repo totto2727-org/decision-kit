@@ -65,7 +65,7 @@ git ls-files -z -- '*.mbt' '*.mbtx' | xargs -0 nix develop .#ci -c moon run lint
 The script takes source paths as arguments and does not send source to an AI provider.
 For an unreleased mbtlint build, set `MOON_HOME` to the Moon home that contains its isolated registry.
 All recommended rules stay enabled.
-The script exempts three public API signatures to preserve existing positional calls and two test inputs that require unpaired UTF-16 surrogates.
+For a one-line exception, put `// mbtlint-ignore-next-line <rule-id> -- <reason>` immediately before the affected line.
 
 ## CI and registry policy
 
