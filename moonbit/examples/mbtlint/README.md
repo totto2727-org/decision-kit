@@ -14,5 +14,6 @@ With both modules available to Moon, run this command from `moonbit/examples/mbt
 moon run lint.mbtx
 ```
 
-The engine prints diagnostics for `sample_test.mbt`.
-The command fails on a lint error or an unavailable judgment.
+The script calls `app.run()` directly.
+With no file arguments, the engine checks `sample_test.mbt`.
+A lint error or a missing cache entry causes the command to fail.

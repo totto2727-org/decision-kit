@@ -9,10 +9,12 @@ import {
 ---
 
 ///|
-fn review_test_title(probability : Double) -> @mbtlint.Rule {
+fn review_test_title(input : String, probability : Double) -> @mbtlint.Rule {
   @mbtlint.Rule("review/test-title", ctx => {
     @mbtlint.Listener(on_decl=decl => {
-      if probability < 0.1 && decl is TopTest(name=Some((_, name_loc)), ..) {
+      if ctx.source == input &&
+        probability < 0.1 &&
+        decl is TopTest(name=Some((_, name_loc)), ..) {
         (ctx.report)(
           name_loc, "Review whether the test title describes the assertion.",
         )
@@ -40,7 +42,9 @@ async fn main {
     cache_dir=@path.Path("tmp/cache"),
     ttl=3600,
   )
-  let config = @mbtlint.Config().with_rule(review_test_title(probability))
-  let app = @mbtlint.engine(config~)
-  app.run(argv=Some([path]))
+  let config = @mbtlint.Config().with_rule(
+    review_test_title(input, probability),
+  )
+  let app = @mbtlint.engine(config~, discover=async fn() { [path] })
+  app.run()
 }

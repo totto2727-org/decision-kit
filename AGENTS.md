@@ -63,6 +63,8 @@ nix develop .#ci -c moon run lint.mbtx
 ```
 
 The script discovers the files that `moon check` selects and does not send source to an AI provider.
+Call `app.run()` directly in lint scripts and examples.
+Do not catch errors from `app.run()` or set an exit code in the script.
 For an unreleased mbtlint build, set `MOON_HOME` to the Moon home that contains its isolated registry.
 All recommended rules stay enabled.
 For a one-line exception, put `// mbtlint-ignore-next-line <rule-id> -- <reason>` immediately before the affected line.
