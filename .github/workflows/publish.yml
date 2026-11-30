@@ -1,6 +1,4 @@
-# Disabled until package metadata and the registry's GitHub trust are configured.
-# Follow AGENTS.md, then rename this file to publish.yml.
-name: Publish to npm
+name: Publish
 
 # Keep this trigger when creating a project from the template.
 # Change it only for an explicit user request or a demonstrated project requirement.
@@ -9,8 +7,11 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
-  publish:
+  npm:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -19,11 +20,29 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: totto2727-org/monorepo/.github/actions/setup-nix@main
+        with:
+          dev-shell: ci
       - uses: totto2727-org/monorepo/.github/actions/setup-typescript@main
       - name: Build npm artifact
         run: |
-          eval "$(nix print-dev-env "$GITHUB_WORKSPACE#default")"
+          eval "$(nix print-dev-env "$GITHUB_WORKSPACE#ci")"
           vp pack
       - uses: totto2727-org/monorepo/.github/actions/publish-npm@main
         with:
+          dev-shell: ci
           working-directory: .
+          filters: '@totto2727/decision-kit'
+
+  mooncakes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: totto2727-org/monorepo/.github/actions/setup-nix@main
+        with:
+          dev-shell: ci
+      - uses: totto2727-org/monorepo/.github/actions/publish-moonbit@main
+        with:
+          dev-shell: ci
+          package-path: moonbit
+          token: ${{ secrets.MOONCAKES_TOKEN }}
