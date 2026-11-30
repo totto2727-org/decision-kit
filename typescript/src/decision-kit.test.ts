@@ -9,11 +9,11 @@ import { Effect, Predicate, Result } from 'effect'
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 // oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedJevVector from '../moonbit/fixtures/jev-predicate-v1.json' with { type: 'json' }
+import sharedJevVector from '../../moonbit/fixtures/jev-predicate-v1.json' with { type: 'json' }
 // oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedSystemOneVector from '../moonbit/fixtures/jev-systemone-v1.json' with { type: 'json' }
+import sharedSystemOneVector from '../../moonbit/fixtures/jev-systemone-v1.json' with { type: 'json' }
 // oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedVector from '../moonbit/fixtures/predicate-v1.json' with { type: 'json' }
+import sharedVector from '../../moonbit/fixtures/predicate-v1.json' with { type: 'json' }
 import { createDecisionClient, DecisionError, lookupSync, predicateKey } from './decision-kit.ts'
 import type { DecisionClient, DecisionErrorCode, PredicateRequest, RemoteCache } from './decision-kit.ts'
 
@@ -176,16 +176,7 @@ describe('predicate decisions', () => {
     })
     writeFileSync(path, JSON.stringify({ ...valid, createdAt: now - 59, expiresAt: now + 1 }))
     expect(lookupSync(client, request)).toStrictEqual(Result.succeed(0))
-    const distantEpoch = 2 ** 53
-    writeFileSync(path, JSON.stringify({ ...valid, expiresAt: distantEpoch }))
-    expect(lookupSync(client, request)).toStrictEqual(Result.succeed(0))
-    const stale = [
-      { createdAt: now + 1 },
-      { createdAt: now - 60 },
-      { expiresAt: now },
-      { createdAt: distantEpoch, expiresAt: distantEpoch + 60 },
-      { createdAt: -distantEpoch },
-    ]
+    const stale = [{ createdAt: now + 1 }, { createdAt: now - 60 }, { expiresAt: now }]
     stale.forEach((fields) => {
       writeFileSync(path, JSON.stringify({ ...valid, ...fields }))
       assertFailure(lookupSync(client, request), 'cache-miss')

@@ -14,6 +14,8 @@ preferred_target = "native"
 
 supported_targets = "native"
 
+source = "src"
+
 import {
   "moonbitlang/async@0.22.9",
   "moonbitlang/x@0.5.7",

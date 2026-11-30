@@ -4,8 +4,9 @@
 
 - `typescript/` is the public npm package `@totto2727/decision-kit`. The workspace root stays private.
 - `moonbit/` is the native MoonBit module `totto2727/decision-kit` and a private Vite+ workspace package.
+- Each binding keeps its library code in its `src/` directory.
 - `moonbit/fixtures/` contains shared protocol test vectors.
-- `typescript/examples/oxlint/` and `examples/mbtlint/` show cache-only lint integrations.
+- `typescript/examples/oxlint/` and `moonbit/examples/mbtlint/` show cache-only lint integrations.
 - `vite.config.ts` defines TypeScript formatting, linting, tests, packaging, and tasks.
 - `moonbit/vite.config.ts` defines the MoonBit tasks.
 - `.github/workflows/ci.yml` validates the libraries independently and `.github/workflows/publish.yml` starts both release jobs on pushes to `main`.
@@ -53,16 +54,16 @@ From the repository root, run `nix develop .#ci -c moon fmt --check moonbit/READ
 The root `moon.work` selects `moonbit/`, so the template's `setup-moonbit` and `check-moonbit` actions run from the repository root with `dev-shell: ci`.
 The shared check runs `lint.mbtx` from the repository root.
 Run module packaging and publication commands in `moonbit/`.
-After public API changes, regenerate `.mbti` files with `moon info`.
+Use `moon info` to inspect generated interfaces. Do not commit `pkg.generated.mbti`.
 Keep the shared fixtures and both bindings consistent when changing the request or cache contract.
 
 Run the [recommended mbtlint preset](lint.mbtx) from the repository root with the script dependencies available from Mooncakes or a local Moon registry:
 
 ```sh
-git ls-files -z -- '*.mbt' '*.mbtx' | xargs -0 nix develop .#ci -c moon run lint.mbtx --
+nix develop .#ci -c moon run lint.mbtx
 ```
 
-The script takes source paths as arguments and does not send source to an AI provider.
+The script discovers the files that `moon check` selects and does not send source to an AI provider.
 For an unreleased mbtlint build, set `MOON_HOME` to the Moon home that contains its isolated registry.
 All recommended rules stay enabled.
 For a one-line exception, put `// mbtlint-ignore-next-line <rule-id> -- <reason>` immediately before the affected line.

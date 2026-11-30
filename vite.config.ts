@@ -31,7 +31,7 @@ export default defineConfig({
     clean: true,
     deps: { neverBundle: [/^effect(?:\/|$)/u] },
     dts: true,
-    entry: ['typescript/decision-kit.ts'],
+    entry: ['typescript/src/decision-kit.ts'],
     fixedExtension: false,
     format: ['esm'],
     outDir: 'typescript/dist',

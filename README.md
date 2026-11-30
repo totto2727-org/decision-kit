@@ -15,7 +15,7 @@ A missing or invalid result returns an error, not a probability of `0`.
 
 - Read the same [local cache](docs/cache.md) from TypeScript and MoonBit.
 - Choose a [direct provider URL, Cloudflare AI Gateway, or a trusted HTTPS proxy](docs/remote.md).
-- Read cached results in [Oxlint](typescript/README.md#synchronous-oxlint-hosts) or [mbtlint](examples/mbtlint/README.md) without sending source code to a provider.
+- Read cached results in [Oxlint](typescript/README.md#synchronous-oxlint-hosts) or [mbtlint](moonbit/examples/mbtlint/README.md) without sending source code to a provider.
 
 ## Prerequisites
 
