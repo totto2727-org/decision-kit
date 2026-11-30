@@ -51,16 +51,10 @@ const jevCompleted = { result: { answers: { urgent: jevAnswer }, model: 'jev-1.1
 const jevResponse = { result: jevCompleted, success: true }
 const ttlSeconds = 60
 
-const resolve = async (client: DecisionClient, input: PredicateRequest): Promise<number> =>
-  // oxlint-disable-next-line rules/no-effect-runtime-run -- Run the public Effect at the test boundary.
-  Effect.runPromise(client.resolve(input))
-
-const resolution = async (
+const resolution = (
   client: DecisionClient,
   input: PredicateRequest,
-): Promise<Result.Result<number, DecisionError>> =>
-  // oxlint-disable-next-line rules/no-effect-runtime-run -- Assert on the typed failure channel at the test boundary.
-  Effect.runPromise(Effect.result(client.resolve(input)))
+): Effect.Effect<Result.Result<number, DecisionError>> => Effect.result(client.resolve(input))
 
 const assertFailure = (result: Result.Result<number, DecisionError>, code: DecisionErrorCode): void => {
   expect(result).toMatchObject({ failure: { code } })
@@ -70,14 +64,17 @@ const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> =>
   // oxlint-disable-next-line rules/no-effect-runtime-run -- Execute effects at the Vitest boundary.
   Effect.runPromise(effect)
 
-const fileSystem = await run(FileSystem.FileSystem.pipe(Effect.provide(NodeFileSystem.layer)))
-const paths = await run(Path.Path.pipe(Effect.provide(NodePath.layer)))
+const services = Effect.all({ fileSystem: FileSystem.FileSystem, paths: Path.Path })
+const { fileSystem, paths } = await run(services.pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer])))
 
-const useCache = async (onTestFinished: (cleanup: () => Promise<void>) => void): Promise<string> => {
-  const scope = await run(Scope.make())
-  onTestFinished(async () => run(Scope.close(scope, Exit.void)))
-  return run(fileSystem.makeTempDirectoryScoped({ prefix: 'decision-kit-test-' }).pipe(Scope.provide(scope)))
-}
+const useCache = async (onTestFinished: (cleanup: () => Promise<void>) => void): Promise<string> =>
+  run(
+    Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      onTestFinished(async () => run(Scope.close(scope, Exit.void)))
+      return yield* fileSystem.makeTempDirectoryScoped({ prefix: 'decision-kit-test-' }).pipe(Scope.provide(scope))
+    }),
+  )
 
 const lookup = (
   client: Pick<DecisionClient, 'lookup'>,
@@ -222,7 +219,7 @@ describe('predicate decisions', () => {
     const empty = await run(loadDecisionSnapshot({ cacheDir, ttlSeconds }))
     assertFailure(await run(lookup(empty, request)), 'cache-miss')
     const offline = createDecisionClient({ cacheDir, ttlSeconds })
-    assertFailure(await resolution(offline, request), 'cache-miss')
+    assertFailure(await run(resolution(offline, request)), 'cache-miss')
     expect(transport).not.toHaveBeenCalled()
     await expect(run(online)).resolves.toBe(0.75)
     expect(transport).toHaveBeenCalledOnce()
@@ -300,8 +297,8 @@ describe('predicate decisions', () => {
     vi.setSystemTime(1_700_000_000_000)
     const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(answerBody))
     const client = createDecisionClient({ cacheDir, mode: 'remote', token: 'mock-token', ttlSeconds })
-    await expect(resolve(client, request)).resolves.toBe(0.75)
-    await expect(resolve(client, request)).resolves.toBe(0.75)
+    await expect(run(client.resolve(request))).resolves.toBe(0.75)
+    await expect(run(client.resolve(request))).resolves.toBe(0.75)
     expect(transport).toHaveBeenCalledOnce()
     const [[url, init] = []] = transport.mock.calls
     expect(url).toHaveProperty('href', request.connection.endpoint)
@@ -335,7 +332,7 @@ describe('predicate decisions', () => {
   test.skipIf(paths.sep === '\\')('creates private POSIX cache entries', async ({ onTestFinished }) => {
     const cacheDir = paths.join(await useCache(onTestFinished), 'private')
     const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
-    await resolve(remoteClient(cacheDir, transport), request)
+    await run(remoteClient(cacheDir, transport).resolve(request))
     const modes = await run(
       Effect.forEach([cacheDir, paths.join(cacheDir, filename)], (path) =>
         fileSystem.stat(path).pipe(Effect.map((info) => info.mode)),
@@ -365,8 +362,8 @@ describe('predicate decisions', () => {
     const otherKeys = await run(Effect.forEach([jevRequest, alternateGateway], predicateKey))
     expect(jevKey).not.toBe(key)
     expect(otherKeys).not.toContain(jevKey)
-    await expect(resolve(client, candidate)).resolves.toBe(0.25)
-    await expect(resolve(client, candidate)).resolves.toBe(0.25)
+    await expect(run(client.resolve(candidate))).resolves.toBe(0.25)
+    await expect(run(client.resolve(candidate))).resolves.toBe(0.25)
     expect(transport).toHaveBeenCalledOnce()
     const [[wire, url] = []] = transport.mock.calls
     expect(url).toHaveProperty('href', jevRequest.connection.endpoint)
@@ -389,7 +386,7 @@ describe('predicate decisions', () => {
     })
     assertFailure(await run(lookup(client, request)), 'cache-miss')
     assertFailure(await run(lookup(client, alternateGateway)), 'cache-miss')
-    await expect(resolve(client, request)).resolves.toBe(0.75)
+    await expect(run(client.resolve(request))).resolves.toBe(0.75)
     const entries = await run(fileSystem.readDirectory(cacheDir))
     expect(entries.toSorted()).toStrictEqual([`${jevKey}.json`, filename].toSorted())
   })
@@ -410,11 +407,11 @@ describe('predicate decisions', () => {
       withEndpoint(systemOneRequest, jevRequest.connection.endpoint),
       { ...jevRequest, connection: { ...jevRequest.connection, gatewayId: 'invalid\n' } },
     ]
-    await Promise.all(
-      candidates.map(async (candidate) => {
-        assertFailure(await resolution(client, candidate), 'invalid-request')
-      }),
-    )
+    const checks = Effect.forEach(candidates, (candidate) => resolution(client, candidate))
+    const results = await run(checks)
+    results.forEach((result) => {
+      assertFailure(result, 'invalid-request')
+    })
     expect(transport).not.toHaveBeenCalled()
   })
 
@@ -424,10 +421,11 @@ describe('predicate decisions', () => {
     const endpoint = 'https://Decisions.example.test:8443/old/../custom%20predicates/v2/?region=test#local'
     const client = remoteClient(cacheDir, transport, { endpoint })
     const candidate = withEndpoint(request, endpoint)
-    assertFailure(await resolution(client, request), 'invalid-request')
-    assertFailure(await resolution(client, withEndpoint(candidate, `${endpoint}/`)), 'invalid-request')
+    assertFailure(await run(resolution(client, request)), 'invalid-request')
+    const withTrailingSlash = withEndpoint(candidate, `${endpoint}/`)
+    assertFailure(await run(resolution(client, withTrailingSlash)), 'invalid-request')
     expect(transport).not.toHaveBeenCalled()
-    await expect(resolve(client, candidate)).resolves.toBe(0.75)
+    await expect(run(client.resolve(candidate))).resolves.toBe(0.75)
     const [[wire, url] = []] = transport.mock.calls
     expect(url).toHaveProperty('href', 'https://decisions.example.test:8443/custom%20predicates/v2/?region=test')
     expect(wire).toMatchObject({ method: 'POST' })
@@ -451,12 +449,14 @@ describe('predicate decisions', () => {
       'https://user@decisions.example.test/path',
       'https://decisions.example.test:65536/path',
     ]
-    await Promise.all(
-      endpoints.map(async (endpoint) => {
-        const client = remoteClient(cacheDir, transport, { endpoint })
-        assertFailure(await resolution(client, withEndpoint(request, endpoint)), 'invalid-configuration')
-      }),
-    )
+    const checks = Effect.forEach(endpoints, (endpoint) => {
+      const client = remoteClient(cacheDir, transport, { endpoint })
+      return resolution(client, withEndpoint(request, endpoint))
+    })
+    const results = await run(checks)
+    results.forEach((result) => {
+      assertFailure(result, 'invalid-configuration')
+    })
     expect(transport).not.toHaveBeenCalled()
   })
 
@@ -475,7 +475,8 @@ describe('predicate decisions', () => {
       withEndpoint(jevRequest, 'https://api.cloudflare.com/client/v4/accounts/extra/account/ai/run'),
       withEndpoint(jevRequest, 'https://api.cloudflare.com/client/v4/accounts/account/ai/run/extra'),
     ]
-    const outcomes = await Promise.all(candidates.map(async (candidate) => resolution(client, candidate)))
+    const checks = Effect.forEach(candidates, (candidate) => resolution(client, candidate))
+    const outcomes = await run(checks)
     outcomes.forEach((outcome) => {
       assertFailure(outcome, 'invalid-request')
     })
@@ -490,7 +491,7 @@ describe('predicate decisions', () => {
     const requestKey = await run(predicateKey(candidate))
     const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     const cloudflare = remoteClient(cacheDir, transport, { remoteCache: 'cloudflare' })
-    await expect(resolve(cloudflare, candidate)).resolves.toBe(0.75)
+    await expect(run(cloudflare.resolve(candidate))).resolves.toBe(0.75)
     const [[wire, url] = []] = transport.mock.calls
     expect(url).toHaveProperty('href', candidate.connection.endpoint)
     expect(providerHeaders(wire)).toStrictEqual({
@@ -501,7 +502,7 @@ describe('predicate decisions', () => {
       'content-type': 'application/json',
     })
     const none = remoteClient(cacheDir, transport, { remoteCache: 'none' })
-    await expect(resolve(none, candidate)).resolves.toBe(0.75)
+    await expect(run(none.resolve(candidate))).resolves.toBe(0.75)
     expect(transport).toHaveBeenCalledOnce()
     await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([`${requestKey}.json`])
   })
@@ -514,8 +515,8 @@ describe('predicate decisions', () => {
       .mockResolvedValueOnce(Response.json(answerBody))
       .mockResolvedValueOnce(Response.json(jevResponse))
     const client = remoteClient(await useCache(onTestFinished), transport, { remoteCache: 'none' })
-    await expect(resolve(client, request)).resolves.toBe(0.75)
-    await expect(resolve(client, jevRequest)).resolves.toBe(0.25)
+    await expect(run(client.resolve(request))).resolves.toBe(0.75)
+    await expect(run(client.resolve(jevRequest))).resolves.toBe(0.25)
     const headers = transport.mock.calls.map(([wire]) => providerHeaders(wire))
     expect(headers).toStrictEqual([
       { 'cf-aig-authorization': 'Bearer mock-token', 'content-type': 'application/json' },
@@ -537,8 +538,10 @@ describe('predicate decisions', () => {
       .fn<MockTransport>()
       .mockResolvedValueOnce(Response.json({ ...jevCompleted.result, usage: { input_tokens: 50 } }))
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
-    await expect(resolve(remoteClient(cacheDir, transport), systemOneRequest)).resolves.toBe(0.25)
-    await expect(resolve(remoteClient(cacheDir, transport, { endpoint: proxyEndpoint }), pinned)).resolves.toBe(0.25)
+    await expect(run(remoteClient(cacheDir, transport).resolve(systemOneRequest))).resolves.toBe(0.25)
+    await expect(run(remoteClient(cacheDir, transport, { endpoint: proxyEndpoint }).resolve(pinned))).resolves.toBe(
+      0.25,
+    )
     const calls = transport.mock.calls.map(([wire, url]) => ({
       body: requestBody(wire),
       headers: providerHeaders(wire),
@@ -569,20 +572,20 @@ describe('predicate decisions', () => {
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
     const storedKey = remoteClient(await useCache(onTestFinished), transport, { endpoint })
-    await expect(resolve(storedKey, candidate)).resolves.toBe(0.25)
+    await expect(run(storedKey.resolve(candidate))).resolves.toBe(0.25)
     const gatewayToken = 'mock-gateway-token'
     const providerKey = remoteClient(await useCache(onTestFinished), transport, {
       endpoint,
       gatewayToken,
       remoteCache: 'none',
     })
-    await expect(resolve(providerKey, candidate)).resolves.toBe(0.25)
+    await expect(run(providerKey.resolve(candidate))).resolves.toBe(0.25)
     const providerKeyWithCache = remoteClient(await useCache(onTestFinished), transport, {
       endpoint,
       gatewayToken,
       remoteCache: 'cloudflare',
     })
-    await expect(resolve(providerKeyWithCache, candidate)).resolves.toBe(0.25)
+    await expect(run(providerKeyWithCache.resolve(candidate))).resolves.toBe(0.25)
     const headers = transport.mock.calls.map(([wire]) => providerHeaders(wire))
     const separateAuth = {
       authorization: 'Bearer mock-token',
@@ -616,11 +619,14 @@ describe('predicate decisions', () => {
         }),
       ),
     ]
-    await Promise.all(
-      samples.map(async ({ candidate, options }) => {
-        assertFailure(await resolution(remoteClient(cacheDir, transport, options), candidate), 'invalid-configuration')
-      }),
-    )
+    const checks = Effect.forEach(samples, ({ candidate, options }) => {
+      const client = remoteClient(cacheDir, transport, options)
+      return resolution(client, candidate)
+    })
+    const results = await run(checks)
+    results.forEach((result) => {
+      assertFailure(result, 'invalid-configuration')
+    })
     expect(transport).not.toHaveBeenCalled()
   })
 
@@ -633,24 +639,41 @@ describe('predicate decisions', () => {
       { candidate: request, payload: jevCompleted.result },
       { candidate: jevRequest, payload: jevCompleted.result },
     ]
-    await Promise.all(
-      samples.map(async ({ candidate, payload }) => {
-        const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(payload))
-        assertFailure(await resolution(remoteClient(cacheDir, transport), candidate), 'invalid-response')
-      }),
-    )
+    const checks = Effect.forEach(samples, ({ candidate, payload }) => {
+      const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(payload))
+      const client = remoteClient(cacheDir, transport)
+      return resolution(client, candidate)
+    })
+    const results = await run(checks)
+    results.forEach((result) => {
+      assertFailure(result, 'invalid-response')
+    })
     await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([])
   })
 
   test('failed atomic replacement cleans up its temporary file', async ({ onTestFinished }) => {
     const cacheDir = await useCache(onTestFinished)
-    const client = remoteClient(cacheDir, async () => {
-      await run(fileSystem.makeDirectory(paths.join(cacheDir, filename)))
-      return Response.json(answerBody)
-    })
-    assertFailure(await resolution(client, request), 'cache-write')
-    await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([filename])
     const path = paths.join(cacheDir, filename)
+    const httpClient = HttpClient.make((wire) =>
+      fileSystem.makeDirectory(path).pipe(
+        Effect.map(() => HttpClientResponse.fromWeb(wire, Response.json(answerBody))),
+        Effect.mapError(
+          (cause) =>
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({ cause, request: wire }),
+            }),
+        ),
+      ),
+    )
+    const client = createDecisionClient({
+      cacheDir,
+      httpClient,
+      mode: 'remote',
+      token: 'mock-token',
+      ttlSeconds,
+    })
+    assertFailure(await run(resolution(client, request)), 'cache-write')
+    await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([filename])
     await expect(run(fileSystem.stat(path))).resolves.toMatchObject({ type: 'Directory' })
     assertFailure(await run(lookup(client, request)), 'cache-read')
   })
@@ -663,7 +686,7 @@ describe('predicate decisions', () => {
       candidate.connection.model = 'changed-while-in-flight'
       return Response.json(answerBody)
     })
-    await expect(resolve(client, candidate)).resolves.toBe(0.75)
+    await expect(run(client.resolve(candidate))).resolves.toBe(0.75)
     await expect(run(lookup(client, request))).resolves.toStrictEqual(Result.succeed(0.75))
     assertFailure(await run(lookup(client, candidate)), 'cache-miss')
   })
@@ -705,15 +728,17 @@ describe('predicate decisions', () => {
       { candidate: jevRequest, code: 'http', response: new Response('mock-token', { status: 401 }) },
       { candidate: request, code: 'invalid-response', response: new Response('malformed JSON') },
     ] satisfies { candidate: PredicateRequest; response: Response; code: DecisionErrorCode }[]
-    await Promise.all(
-      samples.map(async ({ candidate, code, response }) => {
-        const transport = vi.fn<MockTransport>().mockResolvedValue(response)
-        const client = remoteClient(cacheDir, transport)
-        assertFailure(await resolution(client, candidate), code)
-      }),
-    )
+    const checks = Effect.forEach(samples, ({ candidate, code, response }) => {
+      const transport = vi.fn<MockTransport>().mockResolvedValue(response)
+      const client = remoteClient(cacheDir, transport)
+      return resolution(client, candidate).pipe(Effect.map((outcome) => ({ code, outcome })))
+    })
+    const results = await run(checks)
+    results.forEach(({ code, outcome }) => {
+      assertFailure(outcome, code)
+    })
     const failingTransport = vi.fn<MockTransport>().mockRejectedValue('mock-token')
-    const result = await resolution(remoteClient(cacheDir, failingTransport), request)
+    const result = await run(resolution(remoteClient(cacheDir, failingTransport), request))
     assertFailure(result, 'network')
     expect(JSON.stringify(result)).not.toContain('mock-token')
     await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([])

@@ -8,12 +8,15 @@ import sharedVector from '#fixtures/predicate-v1.json' with { type: 'json' }
 import { predicateKey } from './decision-kit.ts'
 import type { PredicateRequest } from './decision-kit.ts'
 
+const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> =>
+  // oxlint-disable-next-line rules/no-effect-runtime-run -- Execute Effects at the Vitest boundary.
+  Effect.runPromise(effect)
+
 describe('shared v1 cache keys', () => {
   test('matches the OpenAI Decisions cache key', async () => {
     const { endpoint, input, instructions, key, model, name, scope } = sharedVector
     const digest = predicateKey({ connection: { endpoint, model, scope }, input, predicate: { instructions, name } })
-    // oxlint-disable-next-line rules/no-effect-runtime-run -- Execute the public Effect at the Vitest boundary.
-    await expect(Effect.runPromise(digest)).resolves.toBe(key)
+    await expect(run(digest)).resolves.toBe(key)
   })
 
   test('matches the Workers AI Jev cache key', async () => {
@@ -24,8 +27,7 @@ describe('shared v1 cache keys', () => {
       input,
       predicate: { instructions, name },
     })
-    // oxlint-disable-next-line rules/no-effect-runtime-run -- Execute the public Effect at the Vitest boundary.
-    await expect(Effect.runPromise(digest)).resolves.toBe(key)
+    await expect(run(digest)).resolves.toBe(key)
   })
 
   test('matches the direct Jev System One cache key', async () => {
@@ -36,8 +38,7 @@ describe('shared v1 cache keys', () => {
       input,
       predicate: { instructions, name },
     })
-    // oxlint-disable-next-line rules/no-effect-runtime-run -- Execute the public Effect at the Vitest boundary.
-    await expect(Effect.runPromise(digest)).resolves.toBe(key)
+    await expect(run(digest)).resolves.toBe(key)
   })
 
   test('does not inspect the request until the key Effect runs', async () => {
@@ -52,8 +53,7 @@ describe('shared v1 cache keys', () => {
     } satisfies PredicateRequest
     const digest = predicateKey(request)
     expect(readInput).not.toHaveBeenCalled()
-    // oxlint-disable-next-line rules/no-effect-runtime-run -- Execute the public Effect at the Vitest boundary.
-    await expect(Effect.runPromise(digest)).resolves.toBe(key)
+    await expect(run(digest)).resolves.toBe(key)
     expect(readInput).toHaveBeenCalledWith()
   })
 })
