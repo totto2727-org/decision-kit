@@ -1,17 +1,12 @@
-/* oxlint-disable rules/no-node-imports -- This test creates a private cache and invokes the real Oxlint CLI. */
-import { spawnSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import Path from 'node:path'
-import { fileURLToPath } from 'node:url'
-
+import { NodeServices } from '@effect/platform-node'
 import { createDecisionClient } from '@totto2727/decision-kit'
 import type { DecisionError, PredicateRequest } from '@totto2727/decision-kit'
-import { Effect } from 'effect'
+import { Effect, FileSystem, Path, Stream } from 'effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { describe, expect, test } from 'vite-plus/test'
 
-import { requestForTestTitle } from './plugin.ts'
+import { requestForTestTitle } from './request.ts'
 
 const prime = (
   cacheDir: string,
@@ -38,38 +33,50 @@ const prime = (
   return client.resolve(request)
 }
 
-const primeCache = async (cacheDir: string): Promise<void> => {
-  const callback = "() => {\n  assert.equal('viewer', 'viewer')\n}"
-  const preflight = Effect.all([
-    prime(cacheDir, requestForTestTitle('returns the administrator role', callback), 0.01),
-    prime(cacheDir, requestForTestTitle('returns the viewer role', callback), 0.99),
-  ])
-  // oxlint-disable-next-line rules/no-effect-runtime-run -- Populate the private cache before starting the child process.
-  await Effect.runPromise(preflight)
-}
+const testCallback = "() => {\n  assert.equal('viewer', 'viewer')\n}"
+const primeCache = (cacheDir: string): Effect.Effect<void, DecisionError> =>
+  Effect.all(
+    [
+      prime(cacheDir, requestForTestTitle('returns the administrator role', testCallback), 0.01),
+      prime(cacheDir, requestForTestTitle('returns the viewer role', testCallback), 0.99),
+    ],
+    { discard: true },
+  )
 
-const lintExample = (cacheDir: string): unknown => {
-  const localOxlint = fileURLToPath(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')))
-  // oxlint-disable-next-line node/no-sync -- Wait for the CLI's exit status and complete JSON output.
-  const result = spawnSync(process.execPath, [localOxlint, '-c', 'oxlint.json', '--format=json', 'sample.ts'], {
-    cwd: import.meta.dirname,
-    encoding: 'utf8',
-    // oxlint-disable-next-line node/no-process-env -- Preserve the host environment and supply the private fixture cache.
-    env: { ...process.env, DECISION_KIT_CACHE_DIR: cacheDir },
-    timeout: 10_000,
+const collectText = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> =>
+  Stream.runFold(
+    Stream.decodeText(stream),
+    () => '',
+    (text, chunk) => text + chunk,
+  )
+
+const lintExample = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: 'decision-kit-oxlint-' })
+  yield* primeCache(cacheDir)
+  const cli = yield* paths.fromFileUrl(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')))
+  const cwd = yield* paths.fromFileUrl(new URL('.', import.meta.url))
+  const command = ChildProcess.make('node', [cli, '-c', 'oxlint.json', '--format=json', 'sample.ts'], {
+    cwd,
+    env: { DECISION_KIT_CACHE_DIR: cacheDir },
+    extendEnv: true,
   })
-  expect(result.error).toBeUndefined()
-  expect(result).toMatchObject({ status: 0 })
-  return JSON.parse(result.stdout)
-}
+  const child = yield* ChildProcessSpawner.ChildProcessSpawner.use((spawner) => spawner.spawn(command))
+  return yield* Effect.all(
+    { status: child.exitCode, stderr: collectText(child.stderr), stdout: collectText(child.stdout) },
+    { concurrency: 'unbounded' },
+  )
+}).pipe(Effect.scoped, Effect.timeout('10 seconds'), Effect.provide(NodeServices.layer))
 
 describe('real Oxlint visitor', () => {
-  test('distinguishes a low-probability decision from missing evidence', async ({ onTestFinished }) => {
+  test('distinguishes a low-probability decision from missing evidence', async () => {
     expect.hasAssertions()
-    const cacheDir = await mkdtemp(Path.join(tmpdir(), 'decision-kit-oxlint-'))
-    onTestFinished(async () => rm(cacheDir, { force: true, recursive: true }))
-    await primeCache(cacheDir)
-    expect(lintExample(cacheDir)).toMatchObject({
+    // oxlint-disable-next-line rules/no-effect-runtime-run -- Run the scoped CLI test at the Vitest boundary.
+    const output = await Effect.runPromise(lintExample)
+    expect(output).toMatchObject({ status: 0, stderr: '' })
+    const diagnostics: unknown = JSON.parse(output.stdout)
+    expect(diagnostics).toMatchObject({
       diagnostics: [
         {
           labels: [{ span: { line: 3 } }],

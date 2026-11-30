@@ -9,7 +9,7 @@ This example reads the local cache without a token or a network connection.
 
 ```ts
 import { createDecisionClient, type Connection, type Predicate, type PredicateRequest } from '@totto2727/decision-kit'
-import { Effect } from 'effect'
+import { Config, Effect } from 'effect'
 
 const connection = {
   endpoint: 'https://api.openai.com/v1/decisions',
@@ -67,7 +67,8 @@ vp add @totto2727/decision-kit effect@^4
 | `createDecisionClient(options)` | A client with `lookup(request)` and `resolve(request)` operations.                            |
 | `client.lookup(request)`        | A cache-only `Effect.Effect<number, DecisionError>`.                                          |
 | `client.resolve(request)`       | An `Effect.Effect<number, DecisionError>` that reads the cache first.                         |
-| `lookupSync(client, request)`   | A synchronous cache-only `Result.Result<number, DecisionError>`.                              |
+| `loadDecisionSnapshot(options)` | An Effect that loads local cache records into memory without a network request.               |
+| `snapshot.lookup(request)`      | A synchronous `Result.Result<number, DecisionError>` that does not read from disk.            |
 | `predicateKey(request)`         | The [local cache key](https://github.com/totto2727-org/decision-kit/blob/main/docs/cache.md). |
 
 A `PredicateRequest` contains a `Connection`, a `Predicate`, and an input string.
@@ -86,11 +87,12 @@ Provide a token for that URL in `OPENAI_API_KEY` before you run this example.
 Use `cacheDir` and `request` from [Usage](#usage).
 
 ```ts
-const token = process.env.OPENAI_API_KEY
-if (!token) throw new Error('Set OPENAI_API_KEY.')
-
-const remote = createDecisionClient({ cacheDir, ttlSeconds: 3600, mode: 'remote', token })
-const probability = await Effect.runPromise(remote.resolve(request))
+const resolve = Effect.gen(function* () {
+  const token = yield* Config.String('OPENAI_API_KEY')
+  const remote = createDecisionClient({ cacheDir, ttlSeconds: 3600, mode: 'remote', token })
+  return yield* remote.resolve(request)
+})
+const probability = await Effect.runPromise(resolve)
 ```
 
 For Jev, set `provider: 'jev'` in the connection.
@@ -102,8 +104,10 @@ See [remote requests](https://github.com/totto2727-org/decision-kit/blob/main/do
 
 ### Synchronous Oxlint hosts
 
-Use `lookupSync` when a rule cannot run an asynchronous Effect.
-Prepare results before the lint run if you need remote resolution.
+Before loading the example's plugin, set `DECISION_KIT_CACHE_DIR` to a private cache directory.
+The plugin runs `loadDecisionSnapshot` at startup and calls `snapshot.lookup` inside each rule visitor.
+Visitor lookups check freshness but do not read from disk or contact a provider.
+Write the decisions you need before starting Oxlint. The snapshot does not see records written during the run.
 Use the same request fields and input text to write and read an entry.
 Report a cache miss separately from a low probability.
 See the [Oxlint plugin](https://github.com/totto2727-org/decision-kit/blob/main/typescript/examples/oxlint/plugin.ts) for an example.

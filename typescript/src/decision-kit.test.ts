@@ -1,16 +1,11 @@
-/* oxlint-disable rules/no-node-imports, node/no-sync -- These tests inspect the synchronous cache boundary and real Node filesystem permissions. */
 /* oxlint-disable eslint/max-lines, eslint/max-lines-per-function, eslint/max-statements, vitest/max-expects -- Keep each scenario's wire, cache, and outcome checks together. */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import Path from 'node:path'
-
-import { Effect, Match, Option, Predicate, Result } from 'effect'
+import { NodeFileSystem, NodePath } from '@effect/platform-node'
+import { Effect, Exit, FileSystem, Match, Option, Path, Predicate, Result, Scope } from 'effect'
 import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
 import type { HttpClientRequest } from 'effect/http'
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
-import { createDecisionClient, DecisionError, lookupSync, predicateKey } from './decision-kit.ts'
+import { createDecisionClient, DecisionError, loadDecisionSnapshot, predicateKey } from './decision-kit.ts'
 import type { Connection, DecisionClient, DecisionErrorCode, PredicateRequest, RemoteCache } from './decision-kit.ts'
 
 const connection = {
@@ -64,13 +59,21 @@ const assertFailure = (result: Result.Result<number, DecisionError>, code: Decis
   expect(result).toMatchObject({ failure: { code } })
 }
 
-const useCache = (onTestFinished: (cleanup: () => void) => void): string => {
-  const dir = mkdtempSync(Path.join(tmpdir(), 'decision-kit-test-'))
-  onTestFinished(() => {
-    rmSync(dir, { force: true, recursive: true })
-  })
-  return dir
+const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> =>
+  // oxlint-disable-next-line rules/no-effect-runtime-run -- Execute effects at the Vitest boundary.
+  Effect.runPromise(effect)
+
+const fileSystem = await run(FileSystem.FileSystem.pipe(Effect.provide(NodeFileSystem.layer)))
+const paths = await run(Path.Path.pipe(Effect.provide(NodePath.layer)))
+
+const useCache = async (onTestFinished: (cleanup: () => Promise<void>) => void): Promise<string> => {
+  const scope = await run(Scope.make())
+  onTestFinished(async () => run(Scope.close(scope, Exit.void)))
+  return run(fileSystem.makeTempDirectoryScoped({ prefix: 'decision-kit-test-' }).pipe(Scope.provide(scope)))
 }
+
+const lookup = (client: DecisionClient, input: PredicateRequest): Effect.Effect<Result.Result<number, DecisionError>> =>
+  Effect.result(client.lookup(input))
 
 type MockTransport = (request: HttpClientRequest.HttpClientRequest, url: URL) => Promise<Response>
 
@@ -121,6 +124,9 @@ const cacheRecord = (now: number, probability = 0): object => ({
   version: 1,
 })
 
+const writeFixture = (path: string, body: string | Uint8Array): ReturnType<FileSystem.FileSystem['writeFileString']> =>
+  Predicate.isString(body) ? fileSystem.writeFileString(path, body) : fileSystem.writeFile(path, body)
+
 describe('predicate decisions', () => {
   afterEach(() => {
     vi.useRealTimers()
@@ -153,16 +159,18 @@ describe('predicate decisions', () => {
     })
   })
 
-  test('reuses equivalent request parts and isolates a replacement of any one part', ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+  test('reuses equivalent request parts and isolates a replacement of any one part', async ({ onTestFinished }) => {
+    const cacheDir = await useCache(onTestFinished)
     const client = createDecisionClient({ cacheDir, ttlSeconds })
     const now = 1_700_000_000
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(now * 1000)
-    writeFileSync(Path.join(cacheDir, filename), JSON.stringify(cacheRecord(now, 0.75)))
+    const path = paths.join(cacheDir, filename)
+    const record = JSON.stringify(cacheRecord(now, 0.75))
+    await run(fileSystem.writeFileString(path, record))
     const reused = { connection: { ...connection }, input: request.input, predicate: { ...predicate } }
     expect(predicateKey(reused)).toBe(key)
-    expect(lookupSync(client, reused)).toStrictEqual(Result.succeed(0.75))
+    await expect(run(lookup(client, reused))).resolves.toStrictEqual(Result.succeed(0.75))
     const replacements = [
       { ...reused, connection: { ...connection, scope: 'tenant:elsewhere' } },
       { ...reused, predicate: { ...predicate, instructions: 'Is this reproducible?' } },
@@ -170,51 +178,60 @@ describe('predicate decisions', () => {
     ]
     const keys = replacements.map((replacement) => predicateKey(replacement))
     expect(new Set([key, ...keys]).size).toBe(4)
-    expect(replacements.map((replacement) => lookupSync(client, replacement))).toMatchObject(
-      replacements.map(() => ({ failure: { code: 'cache-miss' } })),
-    )
+    const lookups = Effect.forEach(replacements, (replacement) => lookup(client, replacement))
+    await expect(run(lookups)).resolves.toMatchObject(replacements.map(() => ({ failure: { code: 'cache-miss' } })))
   })
 
-  test('lookup and resolution are lazy and cache-only lookup is synchronous', async ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+  test('lookup is lazy and a loaded cache snapshot is synchronous', async ({ onTestFinished }) => {
+    const cacheDir = await useCache(onTestFinished)
+    const now = 1_700_000_000_000
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now)
     const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     const client = remoteClient(cacheDir, transport)
-    const lookup = client.lookup(request)
+    const offlineRead = client.lookup(request)
     const online = client.resolve(request)
     expect(transport).not.toHaveBeenCalled()
-    expect(readdirSync(cacheDir)).toStrictEqual([])
-    assertFailure(lookupSync(client, request), 'cache-miss')
+    await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([])
+    const empty = await run(loadDecisionSnapshot({ cacheDir, ttlSeconds }))
+    assertFailure(empty.lookup(request), 'cache-miss')
     const offline = createDecisionClient({ cacheDir, ttlSeconds })
     assertFailure(await resolution(offline, request), 'cache-miss')
     expect(transport).not.toHaveBeenCalled()
-    // oxlint-disable-next-line rules/no-effect-runtime-run -- Execute the previously created remote effect in this test.
-    await expect(Effect.runPromise(online)).resolves.toBe(0.75)
+    await expect(run(online)).resolves.toBe(0.75)
     expect(transport).toHaveBeenCalledOnce()
-    // oxlint-disable-next-line rules/no-effect-runtime-run -- An already created lookup reads the cache only when executed.
-    expect(Effect.runSync(lookup)).toBe(0.75)
-    expect(lookupSync(offline, request)).toStrictEqual(Result.succeed(0.75))
+    await expect(run(offlineRead)).resolves.toBe(0.75)
+    const snapshot = await run(loadDecisionSnapshot({ cacheDir, ttlSeconds }))
+    await run(fileSystem.remove(paths.join(cacheDir, filename)))
+    expect(snapshot.lookup(request)).toStrictEqual(Result.succeed(0.75))
+    assertFailure(empty.lookup(request), 'cache-miss')
+    assertFailure(await run(lookup(offline, request)), 'cache-miss')
+    vi.setSystemTime(now + ttlSeconds * 1000)
+    assertFailure(snapshot.lookup(request), 'cache-miss')
   })
 
-  test('accepts only valid cache records within both freshness windows', ({ onTestFinished }) => {
+  test('accepts only valid cache records within both freshness windows', async ({ onTestFinished }) => {
     expect.hasAssertions()
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const client = createDecisionClient({ cacheDir, ttlSeconds })
     const now = 1_700_000_000
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(now * 1000)
     const valid = cacheRecord(now)
-    const path = Path.join(cacheDir, filename)
+    const path = paths.join(cacheDir, filename)
+    const check = (body: string | Uint8Array): Effect.Effect<Result.Result<number, DecisionError>> =>
+      writeFixture(path, body).pipe(Effect.orDie, Effect.andThen(lookup(client, request)))
     const probabilities = [0, 0.5, 1]
-    probabilities.forEach((probability) => {
-      writeFileSync(path, JSON.stringify({ ...valid, probability }))
-      expect(lookupSync(client, request)).toStrictEqual(Result.succeed(probability))
-    })
-    writeFileSync(path, JSON.stringify({ ...valid, createdAt: now - 59, expiresAt: now + 1 }))
-    expect(lookupSync(client, request)).toStrictEqual(Result.succeed(0))
+    const hitCases = probabilities.map((probability) => JSON.stringify({ ...valid, probability }))
+    const hits = await run(Effect.forEach(hitCases, check))
+    expect(hits).toStrictEqual(probabilities.map((probability) => Result.succeed(probability)))
+    const nearExpiry = JSON.stringify({ ...valid, createdAt: now - 59, expiresAt: now + 1 })
+    await expect(run(check(nearExpiry))).resolves.toStrictEqual(Result.succeed(0))
     const stale = [{ createdAt: now + 1 }, { createdAt: now - 60 }, { expiresAt: now }]
-    stale.forEach((fields) => {
-      writeFileSync(path, JSON.stringify({ ...valid, ...fields }))
-      assertFailure(lookupSync(client, request), 'cache-miss')
+    const missCases = stale.map((fields) => JSON.stringify({ ...valid, ...fields }))
+    const misses = await run(Effect.forEach(missCases, check))
+    misses.forEach((result) => {
+      assertFailure(result, 'cache-miss')
     })
     const invalidFields = [
       { version: 2 },
@@ -228,31 +245,31 @@ describe('predicate decisions', () => {
       '{',
       '[]',
       JSON.stringify(valid).replace('"probability":0', '"probability":1e309'),
-      Buffer.from([192, 128]),
+      new Uint8Array([192, 128]),
       ...invalidFields.map((fields) => JSON.stringify({ ...valid, ...fields })),
     ]
-    invalidBodies.forEach((body) => {
-      writeFileSync(path, body)
-      assertFailure(lookupSync(client, request), 'cache-invalid')
+    const invalid = await run(Effect.forEach(invalidBodies, check))
+    invalid.forEach((result) => {
+      assertFailure(result, 'cache-invalid')
     })
   })
 
-  test('validates cache settings in the typed failure channel', ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+  test('validates cache settings in the typed failure channel', async ({ onTestFinished }) => {
+    const cacheDir = await useCache(onTestFinished)
     const invalidTtls = [60.5, Number.NaN]
-    invalidTtls.forEach((ttl) => {
-      const client = createDecisionClient({ cacheDir, ttlSeconds: ttl })
-      assertFailure(lookupSync(client, request), 'invalid-configuration')
+    const checkTtl = (ttl: number): Effect.Effect<Result.Result<number, DecisionError>> =>
+      lookup(createDecisionClient({ cacheDir, ttlSeconds: ttl }), request)
+    const invalid = await run(Effect.forEach(invalidTtls, checkTtl))
+    invalid.forEach((result) => {
+      assertFailure(result, 'invalid-configuration')
     })
     const shortAndLongTtls = [0, 59, 2_592_001]
-    const lookups = shortAndLongTtls.map((ttl) =>
-      lookupSync(createDecisionClient({ cacheDir, ttlSeconds: ttl }), request),
-    )
+    const lookups = await run(Effect.forEach(shortAndLongTtls, checkTtl))
     expect(lookups).toMatchObject(shortAndLongTtls.map(() => ({ failure: { code: 'cache-miss' } })))
   })
 
   test('openAI sends one opt-in request and writes a private v1 cache record', async ({ onTestFinished }) => {
-    const cacheDir = Path.join(useCache(onTestFinished), 'nested')
+    const cacheDir = paths.join(await useCache(onTestFinished), 'nested')
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(1_700_000_000_000)
     const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(answerBody))
@@ -276,9 +293,11 @@ describe('predicate decisions', () => {
       model: request.connection.model,
       questions: [{ instructions: request.predicate.instructions, name: request.predicate.name, type: 'predicate' }],
     })
-    expect(readdirSync(cacheDir)).toStrictEqual([filename])
-    const path = Path.join(cacheDir, filename)
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toStrictEqual({
+    await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([filename])
+    const path = paths.join(cacheDir, filename)
+    const cacheText = await run(fileSystem.readFileString(path))
+    const record: unknown = JSON.parse(cacheText)
+    expect(record).toStrictEqual({
       createdAt: 1_700_000_000,
       expiresAt: 1_700_000_060,
       key,
@@ -287,11 +306,15 @@ describe('predicate decisions', () => {
     })
   })
 
-  test.skipIf(process.platform === 'win32')('creates private POSIX cache entries', async ({ onTestFinished }) => {
-    const cacheDir = Path.join(useCache(onTestFinished), 'private')
+  test.skipIf(paths.sep === '\\')('creates private POSIX cache entries', async ({ onTestFinished }) => {
+    const cacheDir = paths.join(await useCache(onTestFinished), 'private')
     const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     await resolve(remoteClient(cacheDir, transport), request)
-    const modes = [statSync(cacheDir).mode, statSync(Path.join(cacheDir, filename)).mode]
+    const modes = await run(
+      Effect.forEach([cacheDir, paths.join(cacheDir, filename)], (path) =>
+        fileSystem.stat(path).pipe(Effect.map((info) => info.mode)),
+      ),
+    )
     // oxlint-disable-next-line eslint/no-bitwise -- POSIX groups and other permission bits are represented as a mask.
     expect(modes.map((mode) => mode & 0o077)).toStrictEqual([0, 0])
   })
@@ -299,7 +322,7 @@ describe('predicate decisions', () => {
   test('jev sends the universal Workers AI request and never reuses another provider or Gateway cache entry', async ({
     onTestFinished,
   }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const candidate = {
       ...jevRequest,
       connection: { ...jevRequest.connection, gatewayId: 'custom/team.name', model: 'typesafe/custom-jev' },
@@ -338,15 +361,16 @@ describe('predicate decisions', () => {
       },
       model: candidate.connection.model,
     })
-    assertFailure(lookupSync(client, request), 'cache-miss')
-    assertFailure(lookupSync(client, alternateGateway), 'cache-miss')
+    assertFailure(await run(lookup(client, request)), 'cache-miss')
+    assertFailure(await run(lookup(client, alternateGateway)), 'cache-miss')
     await expect(resolve(client, request)).resolves.toBe(0.75)
-    expect(readdirSync(cacheDir).toSorted()).toStrictEqual([`${jevKey}.json`, filename].toSorted())
+    const entries = await run(fileSystem.readDirectory(cacheDir))
+    expect(entries.toSorted()).toStrictEqual([`${jevKey}.json`, filename].toSorted())
   })
 
   test('does not send credentials to any endpoint outside the selected provider route', async ({ onTestFinished }) => {
     const transport = vi.fn<MockTransport>()
-    const client = remoteClient(useCache(onTestFinished), transport)
+    const client = remoteClient(await useCache(onTestFinished), transport)
     const { endpoint } = connection
     const candidates = [
       withEndpoint(request, 'https://direct.example.test/openai/decisions'),
@@ -369,7 +393,7 @@ describe('predicate decisions', () => {
   })
 
   test('pins the full proxy URL and does not fall back to a standard endpoint', async ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     const endpoint = 'https://Decisions.example.test:8443/old/../custom%20predicates/v2/?region=test#local'
     const client = remoteClient(cacheDir, transport, { endpoint })
@@ -393,7 +417,7 @@ describe('predicate decisions', () => {
   })
 
   test('rejects malformed pins before invoking the transport', async ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const transport = vi.fn<MockTransport>()
     const endpoints = [
       '/custom/V2/predicate',
@@ -411,7 +435,7 @@ describe('predicate decisions', () => {
   })
 
   test('requires a pin for lookalike Cloudflare hosts, ports, and routes', async ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const transport = vi.fn<MockTransport>()
     const client = remoteClient(cacheDir, transport)
     const candidates = [
@@ -436,7 +460,7 @@ describe('predicate decisions', () => {
     onTestFinished,
   }) => {
     const candidate = withEndpoint(request, 'https://api.openai.com/v1/decisions')
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const requestKey = predicateKey(candidate)
     const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     const cloudflare = remoteClient(cacheDir, transport, { remoteCache: 'cloudflare' })
@@ -453,7 +477,7 @@ describe('predicate decisions', () => {
     const none = remoteClient(cacheDir, transport, { remoteCache: 'none' })
     await expect(resolve(none, candidate)).resolves.toBe(0.75)
     expect(transport).toHaveBeenCalledOnce()
-    expect(readdirSync(cacheDir)).toStrictEqual([`${requestKey}.json`])
+    await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([`${requestKey}.json`])
   })
 
   test('omits only the cache headers when disabled on both canonical Cloudflare protocols', async ({
@@ -463,7 +487,7 @@ describe('predicate decisions', () => {
       .fn<MockTransport>()
       .mockResolvedValueOnce(Response.json(answerBody))
       .mockResolvedValueOnce(Response.json(jevResponse))
-    const client = remoteClient(useCache(onTestFinished), transport, { remoteCache: 'none' })
+    const client = remoteClient(await useCache(onTestFinished), transport, { remoteCache: 'none' })
     await expect(resolve(client, request)).resolves.toBe(0.75)
     await expect(resolve(client, jevRequest)).resolves.toBe(0.25)
     const headers = transport.mock.calls.map(([wire]) => providerHeaders(wire))
@@ -478,7 +502,7 @@ describe('predicate decisions', () => {
   })
 
   test('sends direct Jev to System One and a pinned proxy using the unwrapped protocol', async ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const pinned = {
       ...systemOneRequest,
       connection: { ...systemOneRequest.connection, endpoint: proxyEndpoint, model: 'deployed-jev' },
@@ -518,16 +542,16 @@ describe('predicate decisions', () => {
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
-    const storedKey = remoteClient(useCache(onTestFinished), transport, { endpoint })
+    const storedKey = remoteClient(await useCache(onTestFinished), transport, { endpoint })
     await expect(resolve(storedKey, candidate)).resolves.toBe(0.25)
     const gatewayToken = 'mock-gateway-token'
-    const providerKey = remoteClient(useCache(onTestFinished), transport, {
+    const providerKey = remoteClient(await useCache(onTestFinished), transport, {
       endpoint,
       gatewayToken,
       remoteCache: 'none',
     })
     await expect(resolve(providerKey, candidate)).resolves.toBe(0.25)
-    const providerKeyWithCache = remoteClient(useCache(onTestFinished), transport, {
+    const providerKeyWithCache = remoteClient(await useCache(onTestFinished), transport, {
       endpoint,
       gatewayToken,
       remoteCache: 'cloudflare',
@@ -552,7 +576,7 @@ describe('predicate decisions', () => {
   })
 
   test('rejects an invalid or ineligible gatewayToken before invoking the transport', async ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const transport = vi.fn<MockTransport>()
     const samples = [
       { candidate: request, options: { gatewayToken: 'token\r\nInjected: header' } },
@@ -574,7 +598,7 @@ describe('predicate decisions', () => {
   })
 
   test('rejects cross-protocol and failed System One responses', async ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const samples = [
       { candidate: systemOneRequest, payload: jevResponse },
       { candidate: systemOneRequest, payload: answerBody },
@@ -588,38 +612,39 @@ describe('predicate decisions', () => {
         assertFailure(await resolution(remoteClient(cacheDir, transport), candidate), 'invalid-response')
       }),
     )
-    expect(readdirSync(cacheDir)).toStrictEqual([])
+    await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([])
   })
 
   test('failed atomic replacement cleans up its temporary file', async ({ onTestFinished }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const client = remoteClient(cacheDir, async () => {
-      await mkdir(Path.join(cacheDir, filename))
+      await run(fileSystem.makeDirectory(paths.join(cacheDir, filename)))
       return Response.json(answerBody)
     })
     assertFailure(await resolution(client, request), 'cache-write')
-    expect(readdirSync(cacheDir)).toStrictEqual([filename])
-    expect(statSync(Path.join(cacheDir, filename)).isDirectory()).toBe(true)
-    assertFailure(lookupSync(client, request), 'cache-read')
+    await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([filename])
+    const path = paths.join(cacheDir, filename)
+    await expect(run(fileSystem.stat(path))).resolves.toMatchObject({ type: 'Directory' })
+    assertFailure(await run(lookup(client, request)), 'cache-read')
   })
 
   test('validates in-flight judgments against a request snapshot', async ({ onTestFinished }) => {
     const candidate = { ...request, connection: { ...connection }, predicate: { ...predicate } }
     // oxlint-disable-next-line typescript/require-await -- The injected HTTP client mutates the source object after the request begins.
-    const client = remoteClient(useCache(onTestFinished), async () => {
+    const client = remoteClient(await useCache(onTestFinished), async () => {
       candidate.predicate.name = 'changed-while-in-flight'
       candidate.connection.model = 'changed-while-in-flight'
       return Response.json(answerBody)
     })
     await expect(resolve(client, candidate)).resolves.toBe(0.75)
-    expect(lookupSync(client, request)).toStrictEqual(Result.succeed(0.75))
-    assertFailure(lookupSync(client, candidate), 'cache-miss')
+    await expect(run(lookup(client, request))).resolves.toStrictEqual(Result.succeed(0.75))
+    assertFailure(await run(lookup(client, candidate)), 'cache-miss')
   })
 
   test('rejects HTTP, malformed, incomplete, mismatched, and out-of-range results without caching them', async ({
     onTestFinished,
   }) => {
-    const cacheDir = useCache(onTestFinished)
+    const cacheDir = await useCache(onTestFinished)
     const openAIInvalid = [
       { ...answerBody, error: { message: 'not a decision' } },
       { ...answerBody, model: 'unexpected-model' },
@@ -664,6 +689,6 @@ describe('predicate decisions', () => {
     const result = await resolution(remoteClient(cacheDir, failingTransport), request)
     assertFailure(result, 'network')
     expect(JSON.stringify(result)).not.toContain('mock-token')
-    expect(readdirSync(cacheDir)).toStrictEqual([])
+    await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([])
   })
 })

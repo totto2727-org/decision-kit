@@ -10,7 +10,7 @@ import type {
   RemoteOptions,
 } from './decision-contract.ts'
 import { fetchDecision } from './gateway-predicate.ts'
-import { cacheSlot, hashRequest, readCache, writeCache } from './predicate-cache.ts'
+import { cacheSlot, hashRequest, readCache, readSnapshot, writeCache } from './predicate-cache.ts'
 import type { CacheSlot } from './predicate-cache.ts'
 
 export { DecisionError } from './decision-contract.ts'
@@ -28,18 +28,16 @@ const CacheDirectory = Schema.NonEmptyString.check(Schema.makeFilter((value: str
 const isCacheDirectory = Schema.is(CacheDirectory)
 
 type OpenDecision = Readonly<{ remote: RemoteOptions | undefined; slot: CacheSlot; snapshot: PredicateRequest }>
+type CacheSettings = Pick<DecisionClientOptions, 'cacheDir' | 'ttlSeconds'>
 
-const validateOptions = (options: DecisionClientOptions): Effect.Effect<DecisionClientOptions, DecisionError> => {
+const validateCache = (options: CacheSettings): Effect.Effect<void, DecisionError> => {
   if (!Number.isInteger(options.ttlSeconds)) {
     return Effect.fail(decisionError('invalid-configuration', 'ttlSeconds must be an integer.'))
   }
   if (!isCacheDirectory(options.cacheDir)) {
     return Effect.fail(decisionError('invalid-configuration', 'A caller-private cache directory is required.'))
   }
-  if (options.mode === 'remote' && !isHeaderValue(options.token)) {
-    return Effect.fail(decisionError('invalid-configuration', 'The token contains an invalid HTTP header character.'))
-  }
-  return Effect.succeed(options)
+  return Effect.void
 }
 
 const openDecision = (
@@ -47,14 +45,17 @@ const openDecision = (
   request: PredicateRequest,
 ): Effect.Effect<OpenDecision, DecisionError> =>
   Effect.gen(function* () {
-    const { cacheDir, ttlSeconds } = yield* validateOptions(options)
-    const parsed = parseRequest(request)
-    if (Result.isFailure(parsed)) {
-      return yield* Effect.fail(parsed.failure)
-    }
-    const snapshot = parsed.success
+    yield* validateCache(options)
+    const { cacheDir, ttlSeconds } = options
     const remote = options.mode === 'remote' ? options : undefined
-    return { remote, slot: cacheSlot(cacheDir, ttlSeconds, snapshot), snapshot }
+    if (Predicate.isNotNullish(remote) && !isHeaderValue(remote.token)) {
+      return yield* Effect.fail(
+        decisionError('invalid-configuration', 'The token contains an invalid HTTP header character.'),
+      )
+    }
+    const snapshot = yield* Effect.fromResult(parseRequest(request))
+    const slot = yield* cacheSlot(cacheDir, ttlSeconds, snapshot)
+    return { remote, slot, snapshot }
   })
 
 const resolveOnMiss = ({ remote, slot, snapshot }: OpenDecision): Decision =>
@@ -86,15 +87,32 @@ export const predicateKey = (request: PredicateRequest): string => {
   if (Result.isFailure(parsed)) {
     throw parsed.failure
   }
-  return hashRequest(parsed.success)
+  // oxlint-disable-next-line rules/no-effect-runtime-run -- The platform digest is synchronous; keep the public key helper pure.
+  return Effect.runSync(hashRequest(parsed.success))
+}
+
+export interface DecisionSnapshot {
+  /** Look up a probability without filesystem or network access. */
+  lookup: (request: PredicateRequest) => Result.Result<number, DecisionError>
 }
 
 /**
- * Execute only the synchronous, cache-only lookup for hosts such as Oxlint.
- * @param {DecisionClient} client A Decision Kit client.
- * @param {PredicateRequest} request The predicate to look up.
- * @returns {Result.Result<number, DecisionError>} A cached probability or a typed failure.
+ * Load the local cache before entering a synchronous host. Does not contact any provider.
+ * @param {CacheSettings} options The cache directory and freshness window.
+ * @returns {Effect.Effect<DecisionSnapshot, DecisionError>} The in-memory view of the cache.
  */
-export const lookupSync = (client: DecisionClient, request: PredicateRequest): Result.Result<number, DecisionError> =>
-  // oxlint-disable-next-line rules/no-effect-runtime-run -- Oxlint rule visitors cannot suspend.
-  Effect.runSync(Effect.result(client.lookup(request)))
+export const loadDecisionSnapshot = (options: CacheSettings): Effect.Effect<DecisionSnapshot, DecisionError> =>
+  Effect.gen(function* () {
+    yield* validateCache(options)
+    const read = yield* readSnapshot(options.cacheDir, options.ttlSeconds)
+    return {
+      lookup(request: PredicateRequest): Result.Result<number, DecisionError> {
+        const decision = Effect.fromResult(parseRequest(request)).pipe(
+          Effect.flatMap(hashRequest),
+          Effect.flatMap(read),
+        )
+        // oxlint-disable-next-line rules/no-effect-runtime-run -- A prepared snapshot has no asynchronous operations.
+        return Effect.runSync(Effect.result(decision))
+      },
+    }
+  })
