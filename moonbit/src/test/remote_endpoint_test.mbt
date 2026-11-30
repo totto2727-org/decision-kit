@@ -128,6 +128,7 @@ async test "unknown endpoints require a pin and a pin overrides standard endpoin
       "https://gateway.ai.cloudflare.com/v1//team/openai/decisions", "https://gateway.ai.cloudflare.com/v1/account//openai/decisions",
       "https://gateway.ai.cloudflare.com/v1/account/extra/team/openai/decisions",
       "https://gateway.ai.cloudflare.com/v1/account/team/openai/decisions/extra",
+      "https://gateway.ai.cloudflare.com/v1/account/team/openai/decisions/", "https://api.openai.com/v1/decisions/",
     ] {
     pins.push((url, unpinned))
   }
