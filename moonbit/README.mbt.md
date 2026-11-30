@@ -1,30 +1,44 @@
 # Decision Kit for MoonBit
 
-Use Decision Kit to read or request a probability from OpenAI Decisions or Jev in a native MoonBit package.
+Use Decision Kit to read or request a probability from OpenAI Decisions or Jev in a MoonBit package.
 
 ## Usage
 
 Call this code in an async function.
-Set `cache_dir` to a private cache directory.
+Set `cache_dir` to a private directory using `@path.Path`.
 
 ```moonbit nocheck
 ///|
-let request = @decision_kit.PredicateRequest::new(
+let connection = @decision_kit.Connection::openai(
   endpoint="https://api.openai.com/v1/decisions",
   scope="team-a",
   model="gpt-6-luna",
-  name="accurate",
-  instructions="Does the test title describe its assertion?",
-  input="Test title: returns zero. Assertion: result == 0.",
 )
 
 ///|
-let probability = @decision_kit.read_cached(request, cache_dir~, ttl=3600)
+let predicate : @decision_kit.Predicate = {
+  name: "accurate",
+  instructions: "Does the test title describe its assertion?",
+}
+
+///|
+let input = "Test title: returns zero. Assertion: result == 0."
+
+///|
+let request = @decision_kit.PredicateRequest::new(connection~, predicate~, input~)
+
+///|
+let cache_dir = @path.Path("tmp/decision-cache")
+
+///|
+let probability = @decision_kit.read_cached(request~, cache_dir~, ttl=3600)
 ```
 
 `probability` is a number from `0` to `1`.
 For a missing, expired, or future-dated entry, `read_cached` raises `CacheMiss`.
 `read_cached` does not contact a provider.
+Reuse `connection` and `predicate` when you evaluate another input.
+To change the provider or the predicate, replace only that part of the request.
 
 ## Key features
 
@@ -34,7 +48,7 @@ For a missing, expired, or future-dated entry, `read_cached` raises `CacheMiss`.
 
 ## Prerequisites
 
-- **MoonBit**: Use the native target. The examples use Moon `0.1.20261119`.
+- **MoonBit**: Use Wasm or native. The examples use Moon `0.1.20261119`.
 
 ## Setup
 
@@ -44,27 +58,32 @@ Add the module from Mooncakes:
 moon add totto2727/decision-kit
 ```
 
-Add this import to `moon.pkg`:
+Add these imports to `moon.pkg`:
 
 ```moonbit nocheck
 ///|
 import {
+  "moonbitlang/core/path",
   "totto2727/decision-kit" @decision_kit,
 }
 ```
 
 ## API
 
-| API                                           | Result                                                                                        |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `PredicateRequest::new(...)`                  | A request for OpenAI Decisions.                                                               |
-| `PredicateRequest::jev(...)`                  | A request for Jev.                                                                            |
-| `request.key()`                               | The [local cache key](https://github.com/totto2727-org/decision-kit/blob/main/docs/cache.md). |
-| `request.body()`                              | The request body in the selected provider's format.                                           |
-| `read_cached(request, cache_dir~, ttl~)`      | A probability from the local cache.                                                           |
-| `resolve(request, cache_dir~, ttl~, remote?)` | A probability from the cache or the configured remote client.                                 |
+| API                                                      | Result                                                                                        |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `Connection::openai(...)`                                | Settings for OpenAI Decisions.                                                                |
+| `Connection::jev(...)`                                   | Settings for Jev.                                                                             |
+| `Predicate`                                              | The name and instructions for one judgment.                                                   |
+| `PredicateRequest::new(connection~, predicate~, input~)` | The three parts of one request.                                                               |
+| `request.key()`                                          | The [local cache key](https://github.com/totto2727-org/decision-kit/blob/main/docs/cache.md). |
+| `request.body()`                                         | The request body in the selected provider's format.                                           |
+| `read_cached(request~, cache_dir~, ttl~)`                | A probability from the local cache.                                                           |
+| `resolve(request~, cache_dir~, ttl~, remote?)`           | A probability from the cache or the configured remote client.                                 |
 
 `read_cached` raises `InvalidCache` for a malformed record and `CacheReadFailed` for other filesystem read failures.
+`ttl` is an `Int32` number of seconds that limits the age of a cache hit.
+A nonpositive `ttl` cannot yield a cache hit.
 Set `now=` to an integer Unix timestamp to use a fixed clock in a test.
 
 ### Remote resolution
@@ -76,13 +95,13 @@ Set `token` to a secret for that URL.
 
 ```moonbit nocheck
 ///|
-let remote = @decision_kit.Remote::new(token)
+let remote = @decision_kit.Remote::new(token~)
 
 ///|
-let probability = @decision_kit.resolve(request, cache_dir~, ttl=3600, remote~)
+let probability = @decision_kit.resolve(request~, cache_dir~, ttl=3600, remote~)
 ```
 
-For Jev System One, use `PredicateRequest::jev` without `gateway_id`.
+For Jev System One, use `Connection::jev` without `gateway_id`.
 The model defaults to `jev-latest`.
 For Jev through Workers AI, supply `gateway_id`.
 The model defaults to `typesafe/jev`.

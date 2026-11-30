@@ -20,7 +20,7 @@ A missing or invalid result returns an error, not a probability of `0`.
 ## Prerequisites
 
 - **TypeScript**: Node.js 24 or later and Effect 4 in an ESM project.
-- **MoonBit**: A package that builds for the native target. The examples use Moon `0.1.20261119`.
+- **MoonBit**: A package that builds for Wasm or native. The examples use Moon `0.1.20261119`.
 
 ## Setup
 

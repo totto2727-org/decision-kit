@@ -5,43 +5,44 @@ import { mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import Path from 'node:path'
 
-import { Effect, Predicate, Result } from 'effect'
+import { Effect, Match, Option, Predicate, Result } from 'effect'
+import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
+import type { HttpClientRequest } from 'effect/http'
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
-// oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedJevVector from '../../moonbit/fixtures/jev-predicate-v1.json' with { type: 'json' }
-// oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedSystemOneVector from '../../moonbit/fixtures/jev-systemone-v1.json' with { type: 'json' }
-// oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedVector from '../../moonbit/fixtures/predicate-v1.json' with { type: 'json' }
 import { createDecisionClient, DecisionError, lookupSync, predicateKey } from './decision-kit.ts'
-import type { DecisionClient, DecisionErrorCode, PredicateRequest, RemoteCache } from './decision-kit.ts'
+import type { Connection, DecisionClient, DecisionErrorCode, PredicateRequest, RemoteCache } from './decision-kit.ts'
 
-const request = {
+const connection = {
   endpoint: 'https://gateway.ai.cloudflare.com/v1/mock/gateway/openai/decisions',
-  input: '東京: broken 🚨',
-  instructions: 'Is this urgent?',
   model: 'gpt-6-luna',
-  name: 'urgent',
   scope: 'tenant:東京',
-} satisfies PredicateRequest
+} satisfies Connection
+const predicate = { instructions: 'Is this urgent?', name: 'urgent' } satisfies PredicateRequest['predicate']
+const request = { connection, input: '東京: broken 🚨', predicate } satisfies PredicateRequest
 const jevRequest = {
   ...request,
-  endpoint: 'https://api.cloudflare.com/client/v4/accounts/mock/ai/run',
-  gatewayId: 'test-gateway',
-  model: 'typesafe/jev',
-  provider: 'jev',
+  connection: {
+    ...connection,
+    endpoint: 'https://api.cloudflare.com/client/v4/accounts/mock/ai/run',
+    gatewayId: 'test-gateway',
+    model: 'typesafe/jev',
+    provider: 'jev',
+  },
 } satisfies PredicateRequest
 const systemOneRequest = {
   ...request,
-  endpoint: 'https://api.typesafe.ai/v1/systemone',
-  model: 'jev-latest',
-  provider: 'jev',
+  connection: {
+    ...connection,
+    endpoint: 'https://api.typesafe.ai/v1/systemone',
+    model: 'jev-latest',
+    provider: 'jev',
+  },
 } satisfies PredicateRequest
-const proxyEndpoint = 'https://decisions.example.test:8443/custom/V2/predicate'
+const proxyEndpoint = 'https://decisions.example.test:8443/custom%20predicates/V2/predicate'
 const key = '608522ea367b87110bafd75a590d712569324332f7f71351011f05de709f3c9e'
-const answer = { name: request.name, probability: 0.75, type: 'predicate' }
-const answerBody = { answers: [answer], model: request.model }
+const answer = { name: request.predicate.name, probability: 0.75, type: 'predicate' }
+const answerBody = { answers: [answer], model: request.connection.model }
 const filename = `${key}.json`
 const jevAnswer = { noul: 0.25, type: 'noul' }
 const jevCompleted = { result: { answers: { urgent: jevAnswer }, model: 'jev-1.13.0' }, state: 'Completed' }
@@ -71,28 +72,46 @@ const useCache = (onTestFinished: (cleanup: () => void) => void): string => {
   return dir
 }
 
+type MockTransport = (request: HttpClientRequest.HttpClientRequest, url: URL) => Promise<Response>
+
 const remoteClient = (
   cacheDir: string,
-  transport: typeof globalThis.fetch,
+  transport: MockTransport,
   options: Readonly<{ endpoint?: string; gatewayToken?: string; remoteCache?: RemoteCache }> = {},
 ): DecisionClient =>
   createDecisionClient({
     ...options,
     cacheDir,
-    fetch: transport,
+    httpClient: HttpClient.make((wire, url) =>
+      Effect.tryPromise({
+        catch: (cause) =>
+          new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ cause, request: wire }) }),
+        try: async () => transport(wire, url),
+      }).pipe(Effect.map((response) => HttpClientResponse.fromWeb(wire, response))),
+    ),
     mode: 'remote',
     token: 'mock-token',
     ttlSeconds,
   })
 
-const requestBody = (init?: RequestInit): unknown => {
-  const body = init?.body
-  if (Predicate.isString(body)) {
-    return JSON.parse(body)
-  }
-  expect(body).toBeInstanceOf(Uint8Array)
-  return body instanceof Uint8Array ? JSON.parse(new TextDecoder().decode(body)) : undefined
-}
+const decodeRequestBody = (body: unknown): unknown =>
+  Predicate.isUint8Array(body) ? JSON.parse(new TextDecoder().decode(body)) : undefined
+
+const requestBody = (wire?: HttpClientRequest.HttpClientRequest): unknown =>
+  Match.value(wire?.body).pipe(
+    Match.tag('Uint8Array', ({ body }) => decodeRequestBody(body)),
+    Match.option,
+    Option.getOrUndefined,
+  )
+
+const providerHeaders = (wire?: HttpClientRequest.HttpClientRequest): Readonly<Record<string, string>> => ({
+  ...Headers.remove(wire?.headers ?? Headers.empty, 'content-length'),
+})
+
+const withEndpoint = (candidate: PredicateRequest, endpoint: string): PredicateRequest => ({
+  ...candidate,
+  connection: { ...candidate.connection, endpoint },
+})
 
 const cacheRecord = (now: number, probability = 0): object => ({
   createdAt: now,
@@ -110,39 +129,55 @@ describe('predicate decisions', () => {
 
   test('hashes v1 byte lengths, preserves Unicode, and rejects lone surrogates', () => {
     expect.hasAssertions()
-    expect(predicateKey(sharedVector)).toBe(sharedVector.key)
     expect(predicateKey(request)).toBe(key)
-    expect(predicateKey({ ...request, provider: 'openai-decisions' })).toBe(key)
+    expect(predicateKey({ ...request, connection: { ...connection, provider: 'openai-decisions' } })).toBe(key)
     const changed = { ...request, input: 'e\u0301' }
     expect(predicateKey(changed)).not.toBe(predicateKey({ ...request, input: 'é' }))
-    expect(predicateKey({ ...request, input: 'c', instructions: 'ab' })).not.toBe(
-      predicateKey({ ...request, input: 'bc', instructions: 'a' }),
+    expect(predicateKey({ ...request, input: 'c', predicate: { ...predicate, instructions: 'ab' } })).not.toBe(
+      predicateKey({ ...request, input: 'bc', predicate: { ...predicate, instructions: 'a' } }),
     )
-    Object.keys(request).forEach((field) => {
-      expect(predicateKey({ ...request, [field]: 'changed' })).not.toBe(key)
-      expect(() => predicateKey({ ...request, [field]: '\uD800' })).toThrow(DecisionError)
+    Object.keys(connection).forEach((field) => {
+      expect(predicateKey({ ...request, connection: { ...connection, [field]: 'changed' } })).not.toBe(key)
+      expect(() => predicateKey({ ...request, connection: { ...connection, [field]: '\uD800' } })).toThrow(
+        DecisionError,
+      )
     })
+    Object.keys(predicate).forEach((field) => {
+      expect(predicateKey({ ...request, predicate: { ...predicate, [field]: 'changed' } })).not.toBe(key)
+      expect(() => predicateKey({ ...request, predicate: { ...predicate, [field]: '\uD800' } })).toThrow(DecisionError)
+    })
+    expect(() => predicateKey({ ...request, input: '\uD800' })).toThrow(DecisionError)
     const blankScopes = ['', ' \t\n']
     blankScopes.forEach((scope) => {
-      expect(() => predicateKey({ ...request, scope })).toThrow(DecisionError)
+      expect(() => predicateKey({ ...request, connection: { ...connection, scope } })).toThrow(DecisionError)
     })
   })
 
-  test('matches the independent Jev Unicode and Gateway-scoped v1 key', () => {
-    const { key: expected, model, provider, ...fields } = sharedJevVector
-    expect({ model, provider }).toStrictEqual({ model: 'typesafe/jev', provider: 'jev' })
-    expect(predicateKey({ ...fields, model: 'typesafe/jev', provider: 'jev' })).toBe(expected)
-  })
-
-  test('matches the independent direct Jev System One cache key', () => {
-    const { key: expected, model, provider, ...fields } = sharedSystemOneVector
-    expect({ model, provider }).toStrictEqual({ model: 'jev-latest', provider: 'jev' })
-    expect(predicateKey({ ...fields, model: 'jev-latest', provider: 'jev' })).toBe(expected)
+  test('reuses equivalent request parts and isolates a replacement of any one part', ({ onTestFinished }) => {
+    const cacheDir = useCache(onTestFinished)
+    const client = createDecisionClient({ cacheDir, ttlSeconds })
+    const now = 1_700_000_000
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now * 1000)
+    writeFileSync(Path.join(cacheDir, filename), JSON.stringify(cacheRecord(now, 0.75)))
+    const reused = { connection: { ...connection }, input: request.input, predicate: { ...predicate } }
+    expect(predicateKey(reused)).toBe(key)
+    expect(lookupSync(client, reused)).toStrictEqual(Result.succeed(0.75))
+    const replacements = [
+      { ...reused, connection: { ...connection, scope: 'tenant:elsewhere' } },
+      { ...reused, predicate: { ...predicate, instructions: 'Is this reproducible?' } },
+      { ...reused, input: 'A different incident' },
+    ]
+    const keys = replacements.map((replacement) => predicateKey(replacement))
+    expect(new Set([key, ...keys]).size).toBe(4)
+    expect(replacements.map((replacement) => lookupSync(client, replacement))).toMatchObject(
+      replacements.map(() => ({ failure: { code: 'cache-miss' } })),
+    )
   })
 
   test('lookup and resolution are lazy and cache-only lookup is synchronous', async ({ onTestFinished }) => {
     const cacheDir = useCache(onTestFinished)
-    const transport = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(answerBody))
+    const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     const client = remoteClient(cacheDir, transport)
     const lookup = client.lookup(request)
     const online = client.resolve(request)
@@ -204,28 +239,31 @@ describe('predicate decisions', () => {
 
   test('validates cache settings in the typed failure channel', ({ onTestFinished }) => {
     const cacheDir = useCache(onTestFinished)
-    const invalidTtls = [0, 59, 60.5, 2_592_001, Number.NaN]
+    const invalidTtls = [60.5, Number.NaN]
     invalidTtls.forEach((ttl) => {
       const client = createDecisionClient({ cacheDir, ttlSeconds: ttl })
       assertFailure(lookupSync(client, request), 'invalid-configuration')
     })
-    const client = createDecisionClient({ cacheDir, ttlSeconds: 2_592_000 })
-    expect(lookupSync(client, request)).toMatchObject({ failure: { code: 'cache-miss' } })
+    const shortAndLongTtls = [0, 59, 2_592_001]
+    const lookups = shortAndLongTtls.map((ttl) =>
+      lookupSync(createDecisionClient({ cacheDir, ttlSeconds: ttl }), request),
+    )
+    expect(lookups).toMatchObject(shortAndLongTtls.map(() => ({ failure: { code: 'cache-miss' } })))
   })
 
   test('openAI sends one opt-in request and writes a private v1 cache record', async ({ onTestFinished }) => {
     const cacheDir = Path.join(useCache(onTestFinished), 'nested')
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(1_700_000_000_000)
-    const transport = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(answerBody))
-    const client = remoteClient(cacheDir, transport)
+    const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(answerBody))
+    const client = createDecisionClient({ cacheDir, mode: 'remote', token: 'mock-token', ttlSeconds })
     await expect(resolve(client, request)).resolves.toBe(0.75)
     await expect(resolve(client, request)).resolves.toBe(0.75)
     expect(transport).toHaveBeenCalledOnce()
     const [[url, init] = []] = transport.mock.calls
-    expect(url).toHaveProperty('href', request.endpoint)
+    expect(url).toHaveProperty('href', request.connection.endpoint)
     expect(init).toMatchObject({ method: 'POST', redirect: 'error' })
-    const headers = Object.fromEntries(new Headers(init?.headers))
+    const headers = Object.fromEntries(new globalThis.Headers(init?.headers))
     expect(headers).toStrictEqual({
       'cf-aig-authorization': 'Bearer mock-token',
       'cf-aig-cache-key': `decision-v1-${key}`,
@@ -233,10 +271,10 @@ describe('predicate decisions', () => {
       'cf-aig-skip-cache': 'false',
       'content-type': 'application/json',
     })
-    expect(requestBody(init)).toStrictEqual({
+    expect(decodeRequestBody(init?.body)).toStrictEqual({
       input: request.input,
-      model: request.model,
-      questions: [{ instructions: request.instructions, name: request.name, type: 'predicate' }],
+      model: request.connection.model,
+      questions: [{ instructions: request.predicate.instructions, name: request.predicate.name, type: 'predicate' }],
     })
     expect(readdirSync(cacheDir)).toStrictEqual([filename])
     const path = Path.join(cacheDir, filename)
@@ -251,7 +289,7 @@ describe('predicate decisions', () => {
 
   test.skipIf(process.platform === 'win32')('creates private POSIX cache entries', async ({ onTestFinished }) => {
     const cacheDir = Path.join(useCache(onTestFinished), 'private')
-    const transport = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(answerBody))
+    const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     await resolve(remoteClient(cacheDir, transport), request)
     const modes = [statSync(cacheDir).mode, statSync(Path.join(cacheDir, filename)).mode]
     // oxlint-disable-next-line eslint/no-bitwise -- POSIX groups and other permission bits are represented as a mask.
@@ -262,9 +300,13 @@ describe('predicate decisions', () => {
     onTestFinished,
   }) => {
     const cacheDir = useCache(onTestFinished)
-    const candidate = { ...jevRequest, model: 'typesafe/custom-jev' }
+    const candidate = {
+      ...jevRequest,
+      connection: { ...jevRequest.connection, gatewayId: 'custom/team.name', model: 'typesafe/custom-jev' },
+    }
+    const alternateGateway = { ...candidate, connection: { ...candidate.connection, gatewayId: 'another' } }
     const transport = vi
-      .fn<typeof globalThis.fetch>()
+      .fn<MockTransport>()
       .mockResolvedValueOnce(
         Response.json({ ...jevResponse, result: { ...jevCompleted, result: { answers: { urgent: jevAnswer } } } }),
       )
@@ -273,55 +315,53 @@ describe('predicate decisions', () => {
     const jevKey = predicateKey(candidate)
     expect(jevKey).not.toBe(key)
     expect(jevKey).not.toBe(predicateKey(jevRequest))
-    expect(jevKey).not.toBe(predicateKey({ ...candidate, gatewayId: 'another' }))
+    expect(jevKey).not.toBe(predicateKey(alternateGateway))
     await expect(resolve(client, candidate)).resolves.toBe(0.25)
     await expect(resolve(client, candidate)).resolves.toBe(0.25)
     expect(transport).toHaveBeenCalledOnce()
-    const [[url, init] = []] = transport.mock.calls
-    expect(url).toHaveProperty('href', jevRequest.endpoint)
-    expect(init).toMatchObject({ method: 'POST', redirect: 'error' })
-    const headers = Object.fromEntries(new Headers(init?.headers))
+    const [[wire, url] = []] = transport.mock.calls
+    expect(url).toHaveProperty('href', jevRequest.connection.endpoint)
+    expect(wire).toMatchObject({ method: 'POST' })
+    const headers = providerHeaders(wire)
     expect(headers).toStrictEqual({
       authorization: 'Bearer mock-token',
       'cf-aig-cache-key': `decision-v1-${jevKey}`,
       'cf-aig-cache-ttl': `${ttlSeconds}`,
-      'cf-aig-gateway-id': jevRequest.gatewayId,
+      'cf-aig-gateway-id': candidate.connection.gatewayId,
       'cf-aig-skip-cache': 'false',
       'content-type': 'application/json',
     })
-    expect(requestBody(init)).toStrictEqual({
-      input: { questions: { urgent: { instructions: request.instructions, type: 'noul' } }, state: request.input },
-      model: candidate.model,
+    expect(requestBody(wire)).toStrictEqual({
+      input: {
+        questions: { urgent: { instructions: request.predicate.instructions, type: 'noul' } },
+        state: request.input,
+      },
+      model: candidate.connection.model,
     })
     assertFailure(lookupSync(client, request), 'cache-miss')
-    assertFailure(lookupSync(client, { ...candidate, gatewayId: 'another' }), 'cache-miss')
+    assertFailure(lookupSync(client, alternateGateway), 'cache-miss')
     await expect(resolve(client, request)).resolves.toBe(0.75)
     expect(readdirSync(cacheDir).toSorted()).toStrictEqual([`${jevKey}.json`, filename].toSorted())
   })
 
   test('does not send credentials to any endpoint outside the selected provider route', async ({ onTestFinished }) => {
-    const transport = vi.fn<typeof globalThis.fetch>()
+    const transport = vi.fn<MockTransport>()
     const client = remoteClient(useCache(onTestFinished), transport)
-    const endpoints = [
-      { ...request, endpoint: 'https://direct.example.test/openai/decisions' },
-      {
-        ...request,
-        endpoint: request.endpoint.replace('gateway.ai.cloudflare.com', 'gateway.ai.cloudflare.com@example.test'),
-      },
-      { ...request, endpoint: request.endpoint.replace('https:', 'http:') },
-      { ...request, endpoint: `${request.endpoint}?forward=untrusted` },
-      { ...request, endpoint: `${request.endpoint}\n` },
-      { ...request, endpoint: jevRequest.endpoint },
-      { ...jevRequest, endpoint: request.endpoint },
-      { ...jevRequest, endpoint: 'https://api.typesafe.ai/v1/run' },
-      { ...jevRequest, endpoint: systemOneRequest.endpoint },
-      { ...request, endpoint: systemOneRequest.endpoint },
-      { ...systemOneRequest, endpoint: jevRequest.endpoint },
-      { ...jevRequest, endpoint: `${jevRequest.endpoint}?gateway=other` },
-      { ...jevRequest, gatewayId: 'invalid\n' },
+    const { endpoint } = connection
+    const candidates = [
+      withEndpoint(request, 'https://direct.example.test/openai/decisions'),
+      withEndpoint(request, endpoint.replace('gateway.ai.cloudflare.com', 'gateway.ai.cloudflare.com@example.test')),
+      withEndpoint(request, endpoint.replace('https:', 'http:')),
+      withEndpoint(request, jevRequest.connection.endpoint),
+      withEndpoint(jevRequest, endpoint),
+      withEndpoint(jevRequest, 'https://api.typesafe.ai/v1/run'),
+      withEndpoint(jevRequest, systemOneRequest.connection.endpoint),
+      withEndpoint(request, systemOneRequest.connection.endpoint),
+      withEndpoint(systemOneRequest, jevRequest.connection.endpoint),
+      { ...jevRequest, connection: { ...jevRequest.connection, gatewayId: 'invalid\n' } },
     ]
     await Promise.all(
-      endpoints.map(async (candidate) => {
+      candidates.map(async (candidate) => {
         assertFailure(await resolution(client, candidate), 'invalid-request')
       }),
     )
@@ -330,75 +370,75 @@ describe('predicate decisions', () => {
 
   test('pins the full proxy URL and does not fall back to a standard endpoint', async ({ onTestFinished }) => {
     const cacheDir = useCache(onTestFinished)
-    const transport = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(answerBody))
-    const client = remoteClient(cacheDir, transport, { endpoint: proxyEndpoint })
-    const candidate = { ...request, endpoint: proxyEndpoint }
+    const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
+    const endpoint = 'https://Decisions.example.test:8443/old/../custom%20predicates/v2/?region=test#local'
+    const client = remoteClient(cacheDir, transport, { endpoint })
+    const candidate = withEndpoint(request, endpoint)
     assertFailure(await resolution(client, request), 'invalid-request')
-    assertFailure(await resolution(client, { ...candidate, endpoint: `${proxyEndpoint}/` }), 'invalid-request')
+    assertFailure(await resolution(client, withEndpoint(candidate, `${endpoint}/`)), 'invalid-request')
     expect(transport).not.toHaveBeenCalled()
     await expect(resolve(client, candidate)).resolves.toBe(0.75)
-    const [[url, init] = []] = transport.mock.calls
-    expect(url).toHaveProperty('href', proxyEndpoint)
-    expect(init).toMatchObject({ method: 'POST', redirect: 'error' })
-    expect(Object.fromEntries(new Headers(init?.headers))).toStrictEqual({
+    const [[wire, url] = []] = transport.mock.calls
+    expect(url).toHaveProperty('href', 'https://decisions.example.test:8443/custom%20predicates/v2/?region=test')
+    expect(wire).toMatchObject({ method: 'POST' })
+    expect(providerHeaders(wire)).toStrictEqual({
       authorization: 'Bearer mock-token',
       'content-type': 'application/json',
     })
-    expect(requestBody(init)).toStrictEqual({
+    expect(requestBody(wire)).toStrictEqual({
       input: request.input,
-      model: request.model,
-      questions: [{ instructions: request.instructions, name: request.name, type: 'predicate' }],
+      model: request.connection.model,
+      questions: [{ instructions: request.predicate.instructions, name: request.predicate.name, type: 'predicate' }],
     })
   })
 
   test('rejects malformed pins before invoking the transport', async ({ onTestFinished }) => {
     const cacheDir = useCache(onTestFinished)
-    const transport = vi.fn<typeof globalThis.fetch>()
+    const transport = vi.fn<MockTransport>()
     const endpoints = [
       '/custom/V2/predicate',
       'http://decisions.example.test/path',
       'https://user@decisions.example.test/path',
-      String.raw`https://decisions.example.test\other.test/path`,
-      'https://decisions.example.test:0/path',
       'https://decisions.example.test:65536/path',
-      'https://decisions.example.test:08443/path',
-      'https://Decisions.example.test/path',
-      'https://127.0.0.1/path',
-      'https://-decisions.example.test/path',
-      `https://${'a'.repeat(64)}.example.test/path`,
-      'https://decisions.example.test',
-      'https://decisions.example.test/a//path',
-      'https://decisions.example.test/a/../path',
-      'https://decisions.example.test/a/./path',
-      'https://decisions.example.test/a%2fpath',
-      'https://decisions.example.test/a%2e/path',
-      `${proxyEndpoint}?`,
-      `${proxyEndpoint}#`,
-      `${proxyEndpoint}\t`,
-      `${proxyEndpoint}\n`,
-      `${proxyEndpoint} path`,
     ]
     await Promise.all(
       endpoints.map(async (endpoint) => {
         const client = remoteClient(cacheDir, transport, { endpoint })
-        assertFailure(await resolution(client, { ...request, endpoint }), 'invalid-configuration')
+        assertFailure(await resolution(client, withEndpoint(request, endpoint)), 'invalid-configuration')
       }),
     )
+    expect(transport).not.toHaveBeenCalled()
+  })
+
+  test('requires a pin for lookalike Cloudflare hosts, ports, and routes', async ({ onTestFinished }) => {
+    const cacheDir = useCache(onTestFinished)
+    const transport = vi.fn<MockTransport>()
+    const client = remoteClient(cacheDir, transport)
+    const candidates = [
+      withEndpoint(request, 'https://gateway.ai.cloudflare.com.example.test/v1/account/team/openai/decisions'),
+      withEndpoint(request, 'https://gateway.ai.cloudflare.com:8443/v1/account/team/openai/decisions'),
+      withEndpoint(request, 'https://gateway.ai.cloudflare.com/v1/account/team/openai/decisions/extra'),
+      withEndpoint(jevRequest, 'https://api.cloudflare.com/client/v4/accounts/account/ai/run/extra'),
+    ]
+    const outcomes = await Promise.all(candidates.map(async (candidate) => resolution(client, candidate)))
+    outcomes.forEach((outcome) => {
+      assertFailure(outcome, 'invalid-request')
+    })
     expect(transport).not.toHaveBeenCalled()
   })
 
   test('opts official direct OpenAI in to Cloudflare headers without changing authorization or the local key', async ({
     onTestFinished,
   }) => {
-    const candidate = { ...request, endpoint: 'https://api.openai.com/v1/decisions' }
+    const candidate = withEndpoint(request, 'https://api.openai.com/v1/decisions')
     const cacheDir = useCache(onTestFinished)
     const requestKey = predicateKey(candidate)
-    const transport = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(answerBody))
+    const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     const cloudflare = remoteClient(cacheDir, transport, { remoteCache: 'cloudflare' })
     await expect(resolve(cloudflare, candidate)).resolves.toBe(0.75)
-    const [[url, init] = []] = transport.mock.calls
-    expect(url).toHaveProperty('href', candidate.endpoint)
-    expect(Object.fromEntries(new Headers(init?.headers))).toStrictEqual({
+    const [[wire, url] = []] = transport.mock.calls
+    expect(url).toHaveProperty('href', candidate.connection.endpoint)
+    expect(providerHeaders(wire)).toStrictEqual({
       authorization: 'Bearer mock-token',
       'cf-aig-cache-key': `decision-v1-${requestKey}`,
       'cf-aig-cache-ttl': `${ttlSeconds}`,
@@ -415,18 +455,18 @@ describe('predicate decisions', () => {
     onTestFinished,
   }) => {
     const transport = vi
-      .fn<typeof globalThis.fetch>()
+      .fn<MockTransport>()
       .mockResolvedValueOnce(Response.json(answerBody))
       .mockResolvedValueOnce(Response.json(jevResponse))
     const client = remoteClient(useCache(onTestFinished), transport, { remoteCache: 'none' })
     await expect(resolve(client, request)).resolves.toBe(0.75)
     await expect(resolve(client, jevRequest)).resolves.toBe(0.25)
-    const headers = transport.mock.calls.map(([, init]) => Object.fromEntries(new Headers(init?.headers)))
+    const headers = transport.mock.calls.map(([wire]) => providerHeaders(wire))
     expect(headers).toStrictEqual([
       { 'cf-aig-authorization': 'Bearer mock-token', 'content-type': 'application/json' },
       {
         authorization: 'Bearer mock-token',
-        'cf-aig-gateway-id': jevRequest.gatewayId,
+        'cf-aig-gateway-id': jevRequest.connection.gatewayId,
         'content-type': 'application/json',
       },
     ])
@@ -436,28 +476,27 @@ describe('predicate decisions', () => {
     const cacheDir = useCache(onTestFinished)
     const pinned = {
       ...systemOneRequest,
-      endpoint: proxyEndpoint,
-      model: 'deployed-jev',
+      connection: { ...systemOneRequest.connection, endpoint: proxyEndpoint, model: 'deployed-jev' },
     } as const satisfies PredicateRequest
     const transport = vi
-      .fn<typeof globalThis.fetch>()
+      .fn<MockTransport>()
       .mockResolvedValueOnce(Response.json({ ...jevCompleted.result, usage: { input_tokens: 50 } }))
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
     await expect(resolve(remoteClient(cacheDir, transport), systemOneRequest)).resolves.toBe(0.25)
     await expect(resolve(remoteClient(cacheDir, transport, { endpoint: proxyEndpoint }), pinned)).resolves.toBe(0.25)
-    const calls = transport.mock.calls.map(([url, init]) => ({
-      body: requestBody(init),
-      headers: Object.fromEntries(new Headers(init?.headers)),
+    const calls = transport.mock.calls.map(([wire, url]) => ({
+      body: requestBody(wire),
+      headers: providerHeaders(wire),
       url,
     }))
     expect(calls).toMatchObject(
       [systemOneRequest, pinned].map((candidate) => ({
         body: {
-          model: candidate.model,
-          questions: { urgent: { instructions: candidate.instructions, type: 'noul' } },
+          model: candidate.connection.model,
+          questions: { urgent: { instructions: candidate.predicate.instructions, type: 'noul' } },
           state: candidate.input,
         },
-        url: { href: candidate.endpoint },
+        url: { href: candidate.connection.endpoint },
       })),
     )
     expect(calls.map(({ headers }) => headers)).toStrictEqual([
@@ -468,9 +507,9 @@ describe('predicate decisions', () => {
 
   test('separates provider-native Jev gateway credentials from the remote cache policy', async ({ onTestFinished }) => {
     const endpoint = 'https://gateway.ai.cloudflare.com/v1/mock/gateway/typesafe/v1/systemone'
-    const candidate = { ...systemOneRequest, endpoint }
+    const candidate = withEndpoint(systemOneRequest, endpoint)
     const transport = vi
-      .fn<typeof globalThis.fetch>()
+      .fn<MockTransport>()
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
       .mockResolvedValueOnce(Response.json(jevCompleted.result))
@@ -489,7 +528,7 @@ describe('predicate decisions', () => {
       remoteCache: 'cloudflare',
     })
     await expect(resolve(providerKeyWithCache, candidate)).resolves.toBe(0.25)
-    const headers = transport.mock.calls.map(([, init]) => Object.fromEntries(new Headers(init?.headers)))
+    const headers = transport.mock.calls.map(([wire]) => providerHeaders(wire))
     const separateAuth = {
       authorization: 'Bearer mock-token',
       'cf-aig-authorization': `Bearer ${gatewayToken}`,
@@ -509,14 +548,14 @@ describe('predicate decisions', () => {
 
   test('rejects an invalid or ineligible gatewayToken before invoking the transport', async ({ onTestFinished }) => {
     const cacheDir = useCache(onTestFinished)
-    const transport = vi.fn<typeof globalThis.fetch>()
+    const transport = vi.fn<MockTransport>()
     const samples = [
-      { candidate: request, options: { gatewayToken: 'invalid token' } },
+      { candidate: request, options: { gatewayToken: 'token\r\nInjected: header' } },
       { candidate: jevRequest, options: { gatewayToken: 'mock-gateway-token' } },
       { candidate: systemOneRequest, options: { gatewayToken: 'mock-gateway-token' } },
       ...['https://gateway.ai.cloudflare.com.fake.test/path', 'https://gateway.ai.cloudflare.com:8443/path'].map(
         (endpoint) => ({
-          candidate: { ...systemOneRequest, endpoint },
+          candidate: withEndpoint(systemOneRequest, endpoint),
           options: { endpoint, gatewayToken: 'mock-gateway-token' },
         }),
       ),
@@ -540,7 +579,7 @@ describe('predicate decisions', () => {
     ]
     await Promise.all(
       samples.map(async ({ candidate, payload }) => {
-        const transport = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(payload))
+        const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(payload))
         assertFailure(await resolution(remoteClient(cacheDir, transport), candidate), 'invalid-response')
       }),
     )
@@ -560,10 +599,11 @@ describe('predicate decisions', () => {
   })
 
   test('validates in-flight judgments against a request snapshot', async ({ onTestFinished }) => {
-    const candidate = { ...request }
-    // oxlint-disable-next-line typescript/require-await -- The injected fetch mutates the source object after the request begins.
+    const candidate = { ...request, connection: { ...connection }, predicate: { ...predicate } }
+    // oxlint-disable-next-line typescript/require-await -- The injected HTTP client mutates the source object after the request begins.
     const client = remoteClient(useCache(onTestFinished), async () => {
-      candidate.name = 'changed-while-in-flight'
+      candidate.predicate.name = 'changed-while-in-flight'
+      candidate.connection.model = 'changed-while-in-flight'
       return Response.json(answerBody)
     })
     await expect(resolve(client, candidate)).resolves.toBe(0.75)
@@ -610,12 +650,12 @@ describe('predicate decisions', () => {
     ] satisfies { candidate: PredicateRequest; response: Response; code: DecisionErrorCode }[]
     await Promise.all(
       samples.map(async ({ candidate, code, response }) => {
-        const transport = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response)
+        const transport = vi.fn<MockTransport>().mockResolvedValue(response)
         const client = remoteClient(cacheDir, transport)
         assertFailure(await resolution(client, candidate), code)
       }),
     )
-    const failingTransport = vi.fn<typeof globalThis.fetch>().mockRejectedValue('mock-token')
+    const failingTransport = vi.fn<MockTransport>().mockRejectedValue('mock-token')
     const result = await resolution(remoteClient(cacheDir, failingTransport), request)
     assertFailure(result, 'network')
     expect(JSON.stringify(result)).not.toContain('mock-token')

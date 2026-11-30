@@ -12,12 +12,14 @@ fn systemone_request(
   endpoint~ : String = systemone_endpoint,
   model? : String,
 ) -> @decision_kit.PredicateRequest raise {
-  @decision_kit.PredicateRequest::jev(
+  let connection = @decision_kit.Connection::jev(
     endpoint~,
     scope="local-demo",
     model?,
-    name="accurate",
-    instructions="Does the test title describe its assertion?",
+  )
+  @decision_kit.PredicateRequest::new(
+    connection~,
+    predicate=title_predicate,
     input="🌙\n東京:test",
   )
 }
@@ -28,12 +30,14 @@ async test "direct System One uses the independently calculated shared Unicode c
   guard @json.parse(file.text()) is Object(vector) else {
     fail("Invalid shared System One fixture")
   }
-  let request = @decision_kit.PredicateRequest::jev(
+  let connection = @decision_kit.Connection::jev(
     endpoint=field(vector, "endpoint"),
     scope=field(vector, "scope"),
     model=field(vector, "model"),
-    name=field(vector, "name"),
-    instructions=field(vector, "instructions"),
+  )
+  let request = @decision_kit.PredicateRequest::new(
+    connection~,
+    predicate=fixture_predicate(vector),
     input=field(vector, "input"),
   )
   @assertions.assert_eq(request.key(), field(vector, "key"))
@@ -42,37 +46,37 @@ async test "direct System One uses the independently calculated shared Unicode c
 
 ///|
 async test "System One sends a top-level state and Noul to both official and pinned endpoints" {
-  let cache_dir = @fs.tmpdir(prefix="decision-kit")
-  defer @fs.rmdir(cache_dir, recursive=true)
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   for url in [systemone_endpoint, pinned_proxy] {
     let pin = if url == systemone_endpoint { None } else { Some(url) }
     let model = if pin is None { "jev-latest" } else { "deployed-jev" }
-    let remote = @decision_kit.Remote::new("typesafe-token", endpoint?=pin, transport=fn(
-      actual,
-      headers,
-      body,
-    ) raise {
-      @assertions.assert_eq(actual, url)
-      @assertions.assert_eq(headers, {
-        "authorization": "Bearer typesafe-token",
-        "content-type": "application/json",
-      })
-      let expected : Json = {
-        "model": Json::string(model),
-        "state": "🌙\n東京:test",
-        "questions": {
-          "accurate": {
-            "type": "noul",
-            "instructions": "Does the test title describe its assertion?",
+    let remote = @decision_kit.Remote::new(
+      token="typesafe-token",
+      endpoint?=pin,
+      transport=fn(actual, headers, body) raise {
+        @assertions.assert_eq(actual, url)
+        @assertions.assert_eq(headers, {
+          "authorization": "Bearer typesafe-token",
+          "content-type": "application/json",
+        })
+        let expected : Json = {
+          "model": Json::string(model),
+          "state": "🌙\n東京:test",
+          "questions": {
+            "accurate": {
+              "type": "noul",
+              "instructions": "Does the test title describe its assertion?",
+            },
           },
-        },
-      }
-      assert_true(body == expected)
-      (200, systemone_success)
-    })
+        }
+        assert_true(body == expected)
+        (200, systemone_success)
+      },
+    )
     let request = systemone_request(endpoint=url, model~)
     inspect(
-      @decision_kit.resolve(request, cache_dir~, ttl=60, now=1000, remote~),
+      @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~),
       content="0.625",
     )
   }
@@ -80,11 +84,11 @@ async test "System One sends a top-level state and Noul to both official and pin
 
 ///|
 async test "Workers AI keeps its envelope and Gateway header on a pinned proxy" {
-  let cache_dir = @fs.tmpdir(prefix="decision-kit")
-  defer @fs.rmdir(cache_dir, recursive=true)
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let request = jev_request(endpoint=pinned_proxy, model="typesafe/custom-jev")
   let remote = @decision_kit.Remote::new(
-    "workers-token",
+    token="workers-token",
     endpoint=pinned_proxy,
     transport=fn(url, headers, body) raise {
       @assertions.assert_eq(url, pinned_proxy)
@@ -112,15 +116,15 @@ async test "Workers AI keeps its envelope and Gateway header on a pinned proxy" 
     },
   )
   inspect(
-    @decision_kit.resolve(request, cache_dir~, ttl=60, now=1000, remote~),
+    @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~),
     content="0.625",
   )
 }
 
 ///|
 async test "pinned provider-native Gateway uses one or two credentials independently of cache mode" {
-  let cache_dir = @fs.tmpdir(prefix="decision-kit")
-  defer @fs.rmdir(cache_dir, recursive=true)
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let url = "https://gateway.ai.cloudflare.com/v1/example/team/typesafe/systemone"
   let request = systemone_request(endpoint=url)
   let modes : Array[(String?, @decision_kit.RemoteCache?)] = [
@@ -131,7 +135,7 @@ async test "pinned provider-native Gateway uses one or two credentials independe
   for i, mode in modes {
     let (gateway_token, remote_cache) = mode
     let remote = @decision_kit.Remote::new(
-      "primary-token",
+      token="primary-token",
       endpoint=url,
       gateway_token?,
       remote_cache?,
@@ -156,19 +160,20 @@ async test "pinned provider-native Gateway uses one or two credentials independe
     )
     let now = 1000L + 60L * i.to_int64()
     inspect(
-      @decision_kit.resolve(request, cache_dir~, ttl=60, now~, remote~),
+      @decision_kit.resolve(request~, cache_dir~, ttl=60, now~, remote~),
       content="0.625",
     )
   }
-  @assertions.assert_eq(@fs.readdir(cache_dir, include_hidden=true), [
-    "\{request.key()}.json",
-  ])
+  @assertions.assert_eq(
+    @fs.readdir(cache_dir.to_string(), include_hidden=true),
+    ["\{request.key()}.json"],
+  )
 }
 
 ///|
 async test "responses cannot cross wire protocols or report a provider error" {
-  let cache_dir = @fs.tmpdir(prefix="decision-kit")
-  defer @fs.rmdir(cache_dir, recursive=true)
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let invalid = [
     (systemone_request(), workers_success),
     (systemone_request(), success),
@@ -181,15 +186,20 @@ async test "responses cannot cross wire protocols or report a provider error" {
   ]
   for pair in invalid {
     let (request, body) = pair
-    let remote = @decision_kit.Remote::new("test-token", transport=(_, _, _) => {
-      (200, body)
-    })
+    let remote = @decision_kit.Remote::new(token="test-token", transport=(
+      _,
+      _,
+      _,
+    ) => (200, body))
     guard capture(async fn() {
-        @decision_kit.resolve(request, cache_dir~, ttl=60, now=1000, remote~)
+        @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~)
       })
       is Err(@decision_kit.InvalidResponse) else {
       fail("Expected the selected protocol to reject the response")
     }
   }
-  @assertions.assert_eq(@fs.readdir(cache_dir, include_hidden=true), [])
+  @assertions.assert_eq(
+    @fs.readdir(cache_dir.to_string(), include_hidden=true),
+    [],
+  )
 }

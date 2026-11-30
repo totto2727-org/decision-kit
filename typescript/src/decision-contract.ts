@@ -1,35 +1,41 @@
 import { Data, Result, Schema } from 'effect'
 import type { Effect } from 'effect'
+import type { HttpClient } from 'effect/http'
 
 const Utf8String = Schema.String.check(Schema.makeFilter((value: string) => value.isWellFormed()))
 const NonblankString = Utf8String.check(Schema.isPattern(/\S/u))
-const GatewayId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+(?![\s\S])/u))
-export const BearerToken = Schema.String.check(Schema.isPattern(/^[\u0021-\u007E]+(?![\s\S])/u))
-const PredicateFields = {
+export const HeaderValue = Schema.String.check(
+  Schema.makeFilter((value) => !value.includes('\r') && !value.includes('\n') && !value.includes('\0')),
+)
+export const isHeaderValue = Schema.is(HeaderValue)
+const ConnectionFields = {
   endpoint: Utf8String,
-  input: Utf8String,
-  instructions: Utf8String,
-  name: Utf8String,
+  model: Utf8String,
   scope: NonblankString,
 }
-const OpenAIRequest = Schema.Struct({
-  ...PredicateFields,
-  model: Utf8String,
+const OpenAIConnection = Schema.Struct({
+  ...ConnectionFields,
   provider: Schema.optionalKey(Schema.Literal('openai-decisions')),
 })
-const WorkersJevRequest = Schema.Struct({
-  ...PredicateFields,
-  gatewayId: GatewayId,
-  model: Utf8String,
+const WorkersJevConnection = Schema.Struct({
+  ...ConnectionFields,
+  gatewayId: Utf8String,
   provider: Schema.Literal('jev'),
 })
-const SystemOneJevRequest = Schema.Struct({
-  ...PredicateFields,
+const SystemOneJevConnection = Schema.Struct({
+  ...ConnectionFields,
   gatewayId: Schema.optionalKey(Schema.Never),
-  model: Utf8String,
   provider: Schema.Literal('jev'),
 })
-const PredicateRequestSchema = Schema.Union([OpenAIRequest, WorkersJevRequest, SystemOneJevRequest])
+const ConnectionSchema = Schema.Union([OpenAIConnection, WorkersJevConnection, SystemOneJevConnection])
+const PredicateSchema = Schema.Struct({ instructions: Utf8String, name: Utf8String })
+const PredicateRequestSchema = Schema.Struct({
+  connection: ConnectionSchema,
+  input: Utf8String,
+  predicate: PredicateSchema,
+})
+export type Connection = typeof ConnectionSchema.Type
+export type Predicate = typeof PredicateSchema.Type
 export type PredicateRequest = typeof PredicateRequestSchema.Type
 const decodeRequest = Schema.decodeResult(PredicateRequestSchema)
 
@@ -72,9 +78,10 @@ export type RemoteCache = typeof RemoteCachePolicy.Type
 export type RemoteOptions = Readonly<{
   /** Pin a trusted, complete HTTPS endpoint for remote calls. */
   endpoint?: string
-  fetch?: typeof globalThis.fetch
   /** Send separate Cloudflare and provider tokens to a provider-native Gateway route. */
   gatewayToken?: string
+  /** Supply a trusted Effect HTTP client that does not follow redirects. */
+  httpClient?: HttpClient.HttpClient
   mode: 'remote'
   /** Control only Cloudflare's remote cache headers, not the local cache. */
   remoteCache?: RemoteCache

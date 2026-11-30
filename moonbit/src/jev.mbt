@@ -1,9 +1,9 @@
 ///|
 fn jev_input(request : PredicateRequest) -> Map[String, Json] {
   let questions : Map[String, Json] = Map([])
-  questions[request.name] = {
+  questions[request.predicate.name] = {
     "type": "noul",
-    "instructions": Json::string(request.instructions),
+    "instructions": Json::string(request.predicate.instructions),
   }
   { "state": Json::string(request.input), "questions": Json::object(questions) }
 }
@@ -11,7 +11,7 @@ fn jev_input(request : PredicateRequest) -> Map[String, Json] {
 ///|
 fn jev_workers_body(request : PredicateRequest) -> Json {
   {
-    "model": Json::string(request.model),
+    "model": Json::string(request.connection.model),
     "input": Json::object(jev_input(request)),
   }
 }
@@ -19,7 +19,7 @@ fn jev_workers_body(request : PredicateRequest) -> Json {
 ///|
 fn jev_systemone_body(request : PredicateRequest) -> Json {
   let fields = jev_input(request)
-  fields["model"] = Json::string(request.model)
+  fields["model"] = Json::string(request.connection.model)
   Json::object(fields)
 }
 
@@ -57,7 +57,7 @@ fn jev_answer(
 ) -> Double raise PredicateError {
   guard result.get("answers") is Some(Object(answers)) &&
     answers.length() == 1 &&
-    answers.get(request.name) is Some(Object(answer)) &&
+    answers.get(request.predicate.name) is Some(Object(answer)) &&
     answer.get("type") is Some(String("noul")) &&
     answer.get("noul") is Some(Number(probability, ..)) &&
     valid_probability(probability) else {

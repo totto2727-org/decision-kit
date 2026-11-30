@@ -7,7 +7,7 @@ It does not send the input after an invalid record or another cache error.
 
 ## Choose an endpoint
 
-Set the request endpoint to the full HTTPS POST URL.
+Set the endpoint in the connection to the full HTTPS POST URL.
 Decision Kit does not add a path to the URL.
 
 | Request format                                                                                     | Standard URL                                                            | Credential headers                               |
@@ -21,10 +21,12 @@ For Workers AI, provide a Gateway ID.
 For System One, omit the Gateway ID.
 Decision Kit sends the model name as supplied.
 Use a name that your endpoint accepts.
+The provider validates Gateway IDs and tokens.
+Decision Kit rejects values that contain characters that would break HTTP headers.
 System One uses `state` and `questions` at the top level of the request and returns `answers`.
 Workers AI puts the request and result in its own format.
 
-If a URL is not in the table, configure that exact URL in your remote client as well as in the request.
+If a URL is not in the table, configure that exact URL in your remote client as well as in the connection.
 Set `endpoint` in the options for `createDecisionClient` in TypeScript or `Remote::new` in MoonBit.
 A custom proxy must accept the same request and return the same response as the selected provider.
 If request fields come from an untrusted caller, configure the exact URL in your remote client even for a standard route.
@@ -32,10 +34,8 @@ A request that uses a different URL fails before the client sends credentials.
 The default transport sends one HTTPS POST with a 90-second timeout.
 It does not follow redirects or switch providers after a failure.
 
-A custom URL must use `https://`, a lowercase ASCII DNS hostname, an optional decimal port, and an absolute path.
-The path can contain ASCII letters, digits, `-`, `.`, `_`, `~`, and `/`.
-Do not include an IP address, credentials, a query, a fragment, or percent encoding.
-Do not use doubled slashes or `.` and `..` as path components.
+Use an absolute HTTPS URL without a username or password, such as `https://proxy.example.com:8443/v1/predicates`.
+Decision Kit uses the parsed URL for transport and keeps the supplied text in the local cache key.
 
 ## Choose Cloudflare credentials
 
@@ -47,7 +47,7 @@ The client sends `Authorization` and `cf-aig-authorization` together only to `ht
 See [Cloudflare AI Gateway authentication](https://developers.cloudflare.com/ai-gateway/configuration/authentication/) for the two headers.
 Keep tokens in secret storage.
 Do not log request bodies or credential headers.
-If you supply a transport callback, use trusted code because the callback receives the input and credentials.
+If you supply a custom HTTP client or transport, use trusted code because it receives the input and credentials.
 
 ## Select remote caching
 

@@ -8,15 +8,21 @@ Replace `cacheDir` with the path to a private cache directory.
 This example reads the local cache without a token or a network connection.
 
 ```ts
-import { createDecisionClient, type PredicateRequest } from '@totto2727/decision-kit'
+import { createDecisionClient, type Connection, type Predicate, type PredicateRequest } from '@totto2727/decision-kit'
 import { Effect } from 'effect'
 
-const request = {
+const connection = {
   endpoint: 'https://api.openai.com/v1/decisions',
   scope: 'team-a',
   model: 'gpt-6-luna',
+} satisfies Connection
+const predicate = {
   name: 'accurate',
   instructions: 'Does the test title describe its assertion?',
+} satisfies Predicate
+const request = {
+  connection,
+  predicate,
   input: 'Title: returns zero. Assertion: result == 0.',
 } satisfies PredicateRequest
 
@@ -32,6 +38,7 @@ const result = await Effect.runPromise(
 
 `result` is the cached probability on success.
 If the entry is missing, expired, or dated in the future, `result` is `'cache-miss'`.
+Reuse the same `connection` and `predicate` for other inputs, for example with `{ ...request, input: nextInput }`.
 
 ## Key features
 
@@ -63,6 +70,11 @@ vp add @totto2727/decision-kit effect@^4
 | `lookupSync(client, request)`   | A synchronous cache-only `Result.Result<number, DecisionError>`.                              |
 | `predicateKey(request)`         | The [local cache key](https://github.com/totto2727-org/decision-kit/blob/main/docs/cache.md). |
 
+A `PredicateRequest` contains a `Connection`, a `Predicate`, and an input string.
+The connection selects the endpoint and model and sets the cache namespace with `scope`.
+The predicate supplies the question name and instructions.
+Credentials and endpoint pins are client options, not request fields.
+
 Creating an Effect does not read or write the cache or contact a provider.
 Invalid records and filesystem errors fail with codes other than `'cache-miss'`.
 
@@ -81,9 +93,11 @@ const remote = createDecisionClient({ cacheDir, ttlSeconds: 3600, mode: 'remote'
 const probability = await Effect.runPromise(remote.resolve(request))
 ```
 
-For Jev, set `provider: 'jev'` in the request.
+For Jev, set `provider: 'jev'` in the connection.
 Set `gatewayId` for Workers AI and omit it for System One.
 Set `model` to a name that your endpoint accepts, such as `'typesafe/jev'` for Workers AI or `'jev-latest'` for System One.
+The default Effect HTTP client does not follow redirects.
+If you set the optional `httpClient` to a custom `HttpClient.HttpClient` from `effect/http`, use a trusted implementation that does not follow redirects.
 See [remote requests](https://github.com/totto2727-org/decision-kit/blob/main/docs/remote.md) for URLs, credentials, and `remoteCache`.
 
 ### Synchronous Oxlint hosts

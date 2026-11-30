@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { createDecisionClient } from '@totto2727/decision-kit'
 import type { DecisionError, PredicateRequest } from '@totto2727/decision-kit'
 import { Effect } from 'effect'
-import { describe, expect, test, vi } from 'vite-plus/test'
+import { HttpClient, HttpClientResponse } from 'effect/http'
+import { describe, expect, test } from 'vite-plus/test'
 
 import { requestForTestTitle } from './plugin.ts'
 
@@ -19,11 +20,17 @@ const prime = (
 ): Effect.Effect<number, DecisionError> => {
   const client = createDecisionClient({
     cacheDir,
-    fetch: vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(
-        Response.json({ answers: [{ name: request.name, probability, type: 'predicate' }], model: request.model }),
+    httpClient: HttpClient.make((wire) =>
+      Effect.sync(() =>
+        HttpClientResponse.fromWeb(
+          wire,
+          Response.json({
+            answers: [{ name: request.predicate.name, probability, type: 'predicate' }],
+            model: request.connection.model,
+          }),
+        ),
       ),
+    ),
     mode: 'remote',
     token: 'mock-token',
     ttlSeconds: 3600,

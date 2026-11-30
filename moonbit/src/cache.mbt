@@ -4,18 +4,13 @@ fn epoch_seconds() -> Int64 {
 }
 
 ///|
-fn validate_ttl(ttl : Int32) -> Unit raise PredicateError {
-  guard ttl >= 60 && ttl <= 2592000 else { raise InvalidTtl }
-}
-
-///|
 fn is_integer(value : Double) -> Bool {
   value.is_finite() && value.trunc() == value
 }
 
 ///|
-fn cache_path(request : PredicateRequest, cache_dir : String) -> String {
-  "\{cache_dir}/\{request.key()}.json"
+fn cache_path(request : PredicateRequest, cache_dir : @path.Path) -> @path.Path {
+  cache_dir / "\{request.key()}.json"
 }
 
 ///|
@@ -51,18 +46,17 @@ fn parse_json(bytes : Bytes) -> Json raise {
 
 ///|
 /// Return an unexpired cached probability without making a network request.
-// mbtlint-ignore-next-line prefer-labelled-parameters -- Preserve the positional request in the public API.
 pub async fn read_cached(
-  request : PredicateRequest,
-  cache_dir~ : String,
+  request~ : PredicateRequest,
+  cache_dir~ : @path.Path,
   ttl~ : Int32,
   now~ : Int64 = epoch_seconds(),
 ) -> Double {
-  validate_ttl(ttl)
-  guard cache_dir != "" && !cache_dir.contains_code_unit(0) else {
+  let directory = cache_dir.to_string()
+  guard directory != "" && !directory.contains_code_unit(0) else {
     raise PredicateError::CacheReadFailed
   }
-  let path = cache_path(request, cache_dir)
+  let path = cache_path(request, cache_dir).to_string()
   let bytes = try {
     guard @fs.kind(path, follow_symlink=false) is Regular else {
       raise PredicateError::InvalidCache
@@ -84,7 +78,7 @@ pub async fn read_cached(
 ///|
 async fn write_cache(
   request~ : PredicateRequest,
-  cache_dir~ : String,
+  cache_dir~ : @path.Path,
   ttl~ : Int32,
   now~ : Int64,
   probability~ : Double,
@@ -103,10 +97,18 @@ async fn write_cache(
     raise PredicateError::CacheWriteFailed
   }
   let nonce = @crypto.bytes_to_hex_string(entropy)
-  let temporary = "\{cache_dir}/.\{key}.\{nonce}.tmp"
+  let path = cache_path(request, cache_dir)
+  let directory = path.dirname()
+  let temporary = directory / ".\{key}.\{nonce}.tmp"
   try {
-    @fs.mkdir(cache_dir, permission=0o700, recursive=true, allow_exist=true)
+    @fs.mkdir(
+      directory.to_string(),
+      permission=0o700,
+      recursive=true,
+      allow_exist=true,
+    )
     @async.protect_from_cancel(async fn() {
+      let temporary = temporary.to_string()
       let file = @fs.create(temporary, allow_existing=false, permission=0o600)
       errdefer (@fs.remove(temporary, allow_missing=true) catch { _ => () })
       {
@@ -114,7 +116,7 @@ async fn write_cache(
         file.write(record.stringify())
         file.sync()
       }
-      @fs.rename(temporary, cache_path(request, cache_dir), replace=true)
+      @fs.rename(temporary, path.to_string(), replace=true)
     })
   } catch {
     _ => raise PredicateError::CacheWriteFailed

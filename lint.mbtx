@@ -1,21 +1,17 @@
 ---
 import {
   "moonbitlang/async@0.22.9",
-  "moonbitlang/core/debug",
-  "moonbitlang/core/env",
   "totto2727/mbtlint@0.1.0/core",
   "totto2727/mbtlint@0.1.0/moon",
   "totto2727/mbtlint@0.1.0/preset",
 }
 ---
 
+///|
 async fn main {
-  let app = @core.engine(@preset.recommended(), discover=@moon.check_sources)
-  app.run() catch {
-    @core.LintFailed(_) => @env.exit(1)
-    err => {
-      @debug.debug(err)
-      @env.exit(2)
-    }
-  }
+  let app = @core.engine(
+    config=@preset.recommended(),
+    discover=@moon.check_sources,
+  )
+  app.run()
 }

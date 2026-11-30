@@ -1,9 +1,9 @@
-import { Effect, Option, Predicate, Result, Schema } from 'effect'
+import { Effect, Predicate, Result, Schema, String } from 'effect'
 import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 
 import { DecisionError, decisionError, Probability } from './decision-contract.ts'
-import type { Decision, PredicateRequest, RemoteOptions } from './decision-contract.ts'
-import { remoteHeaders } from './decision-route.ts'
+import type { Connection, Decision, PredicateRequest, RemoteOptions } from './decision-contract.ts'
+import { remoteDestination } from './decision-route.ts'
 import type { CacheSlot } from './predicate-cache.ts'
 
 const OpenAIAnswer = Schema.Struct({ name: Schema.String, probability: Probability, type: Schema.Literal('predicate') })
@@ -45,31 +45,32 @@ const normalizeNoul = (name: string, answers: typeof NoulAnswers.Type): Decision
   return Effect.succeed(first[1].noul)
 }
 
-const normalizeJev = (request: Extract<PredicateRequest, { provider: 'jev' }>, payload: unknown): Decision =>
+const normalizeJev = (connection: Extract<Connection, { provider: 'jev' }>, name: string, payload: unknown): Decision =>
   Effect.gen(function* () {
-    if (Predicate.isNotNullish(request.gatewayId)) {
+    if (Predicate.isNotNullish(connection.gatewayId)) {
       const response = yield* decodeWorkersJev(payload).pipe(Effect.mapError(invalidResponse))
-      return yield* normalizeNoul(request.name, response.result.result.answers)
+      return yield* normalizeNoul(name, response.result.result.answers)
     }
     const { answers } = yield* decodeSystemOneJev(payload).pipe(Effect.mapError(invalidResponse))
-    return yield* normalizeNoul(request.name, answers)
+    return yield* normalizeNoul(name, answers)
   })
 
 const normalizeOpenAI = (request: PredicateRequest, payload: unknown): Decision =>
   Effect.gen(function* () {
     const response = yield* decodeOpenAI(payload).pipe(Effect.mapError(invalidResponse))
     const [answer] = response.answers
-    if (response.model !== request.model || answer.name !== request.name) {
+    if (response.model !== request.connection.model || answer.name !== request.predicate.name) {
       return yield* Effect.fail(invalidResponse())
     }
     return answer.probability
   })
 
-const requestBody = (request: PredicateRequest): string => {
-  const { input, instructions, model, name } = request
-  if (request.provider === 'jev') {
+const requestBody = ({ connection, input, predicate }: PredicateRequest): string => {
+  const { model } = connection
+  const { instructions, name } = predicate
+  if (connection.provider === 'jev') {
     const questions = { [name]: { instructions, type: 'noul' } }
-    return Predicate.isNullish(request.gatewayId)
+    return Predicate.isNullish(connection.gatewayId)
       ? JSON.stringify({ model, questions, state: input })
       : JSON.stringify({ input: { questions, state: input }, model })
   }
@@ -81,42 +82,44 @@ const prepareRequest = (
   options: RemoteOptions,
   slot: CacheSlot,
 ): Effect.Effect<HttpClientRequest.HttpClientRequest, DecisionError> => {
-  const headers = remoteHeaders(request, options, slot)
-  if (Result.isFailure(headers)) {
-    return Effect.fail(headers.failure)
+  const destination = remoteDestination(request.connection, options, slot)
+  if (Result.isFailure(destination)) {
+    return Effect.fail(destination.failure)
   }
+  const { headers, url } = destination.success
   const body = requestBody(request)
-  const wire = HttpClientRequest.post(request.endpoint, { headers: headers.success })
+  const wire = HttpClientRequest.post(url.href, { headers })
   return Effect.succeed(HttpClientRequest.bodyText(wire, body, 'application/json'))
 }
 
-const failHttp = (message: Response): Decision => {
-  const error = new DecisionError({
+const httpError = (status: number): DecisionError =>
+  new DecisionError({
     cause: undefined,
     code: 'http',
     message: 'The remote endpoint did not return a successful predicate response.',
-    status: message.status,
+    status,
   })
-  const discard = Effect.tryPromise({ catch: invalidResponse, try: async () => message.body?.cancel() })
-  return discard.pipe(Effect.ignore, Effect.andThen(Effect.fail(error)))
-}
 
-const readResponse = (request: PredicateRequest, response: HttpClientResponse.HttpClientResponse): Decision => {
-  const web = HttpClientResponse.toWeb(response)
-  if (Option.isNone(web)) {
-    return Effect.fail(invalidResponse())
+const readResponse = (
+  request: PredicateRequest,
+  response: HttpClientResponse.HttpClientResponse,
+  sentUrl: string,
+): Decision => {
+  const { connection, predicate } = request
+  if (String.isNonEmpty(response.url) && response.url !== sentUrl) {
+    return Effect.fail(httpError(response.status))
   }
-  const message = web.value
-  if (!message.ok || message.redirected) {
-    return failHttp(message)
-  }
-  const json = Effect.tryPromise({
-    catch: () => decisionError('invalid-response', 'The remote predicate response is not valid JSON.'),
-    try: async (): Promise<unknown> => message.json(),
-  })
-  return json.pipe(
+  return HttpClientResponse.filterStatusOk(response).pipe(
+    Effect.mapError(() => httpError(response.status)),
+    Effect.flatMap((message) =>
+      message.json.pipe(
+        Effect.mapError(() => decisionError('invalid-response', 'The remote predicate response is not valid JSON.')),
+      ),
+    ),
     Effect.flatMap((payload) =>
-      request.provider === 'jev' ? normalizeJev(request, payload) : normalizeOpenAI(request, payload),
+      connection.provider === 'jev'
+        ? normalizeJev(connection, predicate.name, payload)
+        : normalizeOpenAI(request, payload),
     ),
   )
 }
@@ -126,16 +129,15 @@ export const fetchDecision = (request: PredicateRequest, options: RemoteOptions,
     const wire = yield* prepareRequest(request, options, slot)
     const client = HttpClient.withScope(yield* HttpClient.HttpClient)
     const response = yield* client.execute(wire).pipe(Effect.mapError(networkError))
-    return yield* readResponse(request, response)
+    return yield* readResponse(request, response, wire.url)
   }).pipe(
     Effect.scoped,
-    Effect.provide(FetchHttpClient.layer),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error' }),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.updateService(Headers.CurrentRedactedNames, (names) => [...names, 'cf-aig-authorization']),
     Effect.timeoutOrElse({ duration: '90 seconds', orElse: () => Effect.fail(networkError()) }),
   )
-  return Predicate.isNullish(options.fetch)
-    ? run
-    : run.pipe(Effect.provideService(FetchHttpClient.Fetch, options.fetch))
+  return Predicate.isNullish(options.httpClient)
+    ? run.pipe(Effect.provide(FetchHttpClient.layer))
+    : run.pipe(Effect.provideService(HttpClient.HttpClient, options.httpClient))
 }

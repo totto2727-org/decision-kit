@@ -1,115 +1,155 @@
-import { Predicate, Result, Schema } from 'effect'
+import { Predicate, Result, Schema, String } from 'effect'
 
-import { BearerToken, decisionError, RemoteCachePolicy } from './decision-contract.ts'
-import type { DecisionError, PredicateRequest, RemoteOptions } from './decision-contract.ts'
+import { decisionError, HeaderValue, isHeaderValue, RemoteCachePolicy } from './decision-contract.ts'
+import type { Connection, DecisionError, RemoteOptions } from './decision-contract.ts'
 import type { CacheSlot } from './predicate-cache.ts'
 
-const OpenAIGatewayEndpoint =
-  /^https:\/\/gateway\.ai\.cloudflare\.com\/v1\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/openai\/decisions(?![\s\S])/u
-const WorkersEndpoint = /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[A-Za-z0-9_-]+\/ai\/run(?![\s\S])/u
-const ProviderGatewayAuthority = 'https://gateway.ai.cloudflare.com/'
-const OpenAIDirectEndpoint = 'https://api.openai.com/v1/decisions'
-const SystemOneEndpoint = 'https://api.typesafe.ai/v1/systemone'
-const Endpoint = /^https:\/\/(?<host>[a-z0-9.-]+)(?::(?<port>[1-9][0-9]{0,4}))?(?<path>\/[A-Za-z0-9._~/-]*)(?![\s\S])/u
-const DnsLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u
-const DnsFinalLabel = /^[a-z]/u
-const MaxHostLength = 253
-const MaxPort = 65_535
-const FinalLabelIndex = -1
-
-const isSafeDnsHost = (host: string): boolean => {
-  const labels = host.split('.')
-  return (
-    host.length <= MaxHostLength &&
-    labels.every((label) => DnsLabel.test(label)) &&
-    DnsFinalLabel.test(labels.at(FinalLabelIndex) ?? '')
-  )
-}
-
-const isSafeEndpoint = (endpoint: string): boolean => {
-  const { host, port, path } = Endpoint.exec(endpoint)?.groups ?? {}
-  if (Predicate.isNullish(host) || Predicate.isNullish(path) || Number(port ?? '0') > MaxPort || !isSafeDnsHost(host)) {
-    return false
-  }
-  if (path.includes('//') || path.split('/').some((segment) => segment === '.' || segment === '..')) {
-    return false
-  }
+const parseEndpoint = (endpoint: string): URL | undefined => {
   const url = URL.parse(endpoint)
-  return Predicate.isNotNullish(url) && url.hostname === host && url.pathname === path
+  if (url?.protocol !== 'https:' || String.isNonEmpty(url.username) || String.isNonEmpty(url.password)) {
+    return undefined
+  }
+  url.hash = ''
+  return url
 }
 
-const SafeEndpoint = Schema.String.check(Schema.makeFilter(isSafeEndpoint))
 const isRemoteSettings = Schema.is(
   Schema.Struct({
-    endpoint: Schema.optional(SafeEndpoint),
-    gatewayToken: Schema.optional(BearerToken),
+    endpoint: Schema.optional(Schema.String),
+    gatewayToken: Schema.optional(HeaderValue),
     remoteCache: Schema.optional(RemoteCachePolicy),
   }),
 )
 
-const isCanonicalGateway = (request: PredicateRequest): boolean => {
-  if (request.provider !== 'jev') {
-    return OpenAIGatewayEndpoint.test(request.endpoint)
-  }
-  return Predicate.isNotNullish(request.gatewayId) && WorkersEndpoint.test(request.endpoint)
+const isGatewayAuthority = (url: URL): boolean =>
+  url.hostname === 'gateway.ai.cloudflare.com' && String.isEmpty(url.port)
+
+const isOpenAIGateway = (url: URL): boolean => {
+  const [, version, account, gateway, provider, action, extra] = url.pathname.split('/')
+  return (
+    isGatewayAuthority(url) &&
+    version === 'v1' &&
+    String.isNonEmpty(account ?? '') &&
+    String.isNonEmpty(gateway ?? '') &&
+    provider === 'openai' &&
+    action === 'decisions' &&
+    Predicate.isNullish(extra)
+  )
 }
 
-const isOfficialDirectEndpoint = (request: PredicateRequest): boolean => {
-  if (request.provider !== 'jev') {
-    return request.endpoint === OpenAIDirectEndpoint
-  }
-  return Predicate.isNullish(request.gatewayId) && request.endpoint === SystemOneEndpoint
+const isWorkersRoute = (url: URL): boolean => {
+  const [, api, version, accounts, account, area, action, extra] = url.pathname.split('/')
+  return (
+    url.hostname === 'api.cloudflare.com' &&
+    String.isEmpty(url.port) &&
+    api === 'client' &&
+    version === 'v4' &&
+    accounts === 'accounts' &&
+    String.isNonEmpty(account ?? '') &&
+    area === 'ai' &&
+    action === 'run' &&
+    Predicate.isNullish(extra)
+  )
 }
 
-const authHeaders = (request: PredicateRequest, { gatewayToken, token }: RemoteOptions): Record<string, string> => {
+const isCanonicalGateway = (connection: Connection, url: URL): boolean =>
+  connection.provider === 'jev'
+    ? Predicate.isNotNullish(connection.gatewayId) && isWorkersRoute(url)
+    : isOpenAIGateway(url)
+
+const isOfficialDirectEndpoint = (connection: Connection, url: URL): boolean => {
+  if (connection.provider !== 'jev') {
+    return url.origin === 'https://api.openai.com' && url.pathname === '/v1/decisions'
+  }
+  return (
+    Predicate.isNullish(connection.gatewayId) &&
+    url.origin === 'https://api.typesafe.ai' &&
+    url.pathname === '/v1/systemone'
+  )
+}
+
+const authHeaders = (
+  connection: Connection,
+  { gatewayToken, token }: RemoteOptions,
+  gateway: boolean,
+): Record<string, string> => {
   const bearer = `Bearer ${token}`
   const additional = Predicate.isNullish(gatewayToken) ? {} : { 'cf-aig-authorization': `Bearer ${gatewayToken}` }
-  if (request.provider === 'jev' && Predicate.isNotNullish(request.gatewayId)) {
-    return { authorization: bearer, 'cf-aig-gateway-id': request.gatewayId, ...additional }
+  if (connection.provider === 'jev' && Predicate.isNotNullish(connection.gatewayId)) {
+    return { authorization: bearer, 'cf-aig-gateway-id': connection.gatewayId, ...additional }
   }
-  if (Predicate.isNullish(gatewayToken) && request.endpoint.startsWith(ProviderGatewayAuthority)) {
+  if (Predicate.isNullish(gatewayToken) && gateway) {
     return { 'cf-aig-authorization': bearer }
   }
   return { authorization: bearer, ...additional }
 }
 
-const authorizeRoute = (
-  request: PredicateRequest,
-  options: RemoteOptions,
-  canonical: boolean,
-): Result.Result<Record<string, string>, DecisionError> => {
-  const { endpoint, gatewayToken } = options
+const trustedDestination = (connection: Connection, options: RemoteOptions): Result.Result<URL, DecisionError> => {
+  const { endpoint } = options
   if (!isRemoteSettings(options)) {
     return Result.fail(
       decisionError('invalid-configuration', 'The trusted endpoint, gatewayToken, or remoteCache is invalid.'),
     )
   }
+  const url = parseEndpoint(endpoint ?? connection.endpoint)
+  if (Predicate.isNullish(url)) {
+    return Predicate.isNullish(endpoint)
+      ? Result.fail(decisionError('invalid-request', 'The request endpoint must be an HTTPS URL without credentials.'))
+      : Result.fail(
+          decisionError('invalid-configuration', 'The trusted endpoint must be an HTTPS URL without credentials.'),
+        )
+  }
   if (
-    Predicate.isNullish(endpoint) ? !canonical && !isOfficialDirectEndpoint(request) : request.endpoint !== endpoint
+    Predicate.isNullish(endpoint)
+      ? !isCanonicalGateway(connection, url) && !isOfficialDirectEndpoint(connection, url)
+      : connection.endpoint !== endpoint
   ) {
     return Result.fail(decisionError('invalid-request', 'The request endpoint does not match a trusted remote route.'))
   }
-  if (Predicate.isNotNullish(gatewayToken) && !request.endpoint.startsWith(ProviderGatewayAuthority)) {
+  return Result.succeed(url)
+}
+
+const headersForDestination = ({
+  connection,
+  options,
+  slot,
+  url,
+}: Readonly<{
+  connection: Connection
+  options: RemoteOptions
+  slot: CacheSlot
+  url: URL
+}>): Result.Result<Record<string, string>, DecisionError> => {
+  const gateway = isGatewayAuthority(url)
+  if (Predicate.isNotNullish(options.gatewayToken) && !gateway) {
     return Result.fail(
       decisionError('invalid-configuration', 'gatewayToken requires a provider-native Cloudflare AI Gateway endpoint.'),
     )
   }
-  return Result.succeed(authHeaders(request, options))
-}
-
-export const remoteHeaders = (
-  request: PredicateRequest,
-  options: RemoteOptions,
-  slot: CacheSlot,
-): Result.Result<Record<string, string>, DecisionError> => {
-  const canonical = isCanonicalGateway(request)
-  const useCloudflareCache = (options.remoteCache ?? (canonical ? 'cloudflare' : 'none')) === 'cloudflare'
-  return Result.map(authorizeRoute(request, options, canonical), (auth) => ({
-    ...auth,
+  if (
+    connection.provider === 'jev' &&
+    Predicate.isNotNullish(connection.gatewayId) &&
+    !isHeaderValue(connection.gatewayId)
+  ) {
+    return Result.fail(decisionError('invalid-request', 'The Gateway ID contains an invalid HTTP header character.'))
+  }
+  const defaultCache = isCanonicalGateway(connection, url) ? 'cloudflare' : 'none'
+  const useCloudflareCache = (options.remoteCache ?? defaultCache) === 'cloudflare'
+  return Result.succeed({
+    ...authHeaders(connection, options, gateway),
     ...(useCloudflareCache && {
       'cf-aig-cache-key': `decision-v1-${slot.key}`,
       'cf-aig-cache-ttl': `${slot.ttl}`,
       'cf-aig-skip-cache': 'false',
     }),
-  }))
+  })
 }
+
+export const remoteDestination = (
+  connection: Connection,
+  options: RemoteOptions,
+  slot: CacheSlot,
+): Result.Result<{ headers: Record<string, string>; url: URL }, DecisionError> =>
+  Result.flatMap(trustedDestination(connection, options), (url) =>
+    Result.map(headersForDestination({ connection, options, slot, url }), (headers) => ({ headers, url })),
+  )

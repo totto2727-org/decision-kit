@@ -5,9 +5,8 @@ pub(all) suberror PredicateError {
   InvalidUnicode(String)
   EmptyScope
   InvalidEndpoint
-  InvalidGatewayId
+  InvalidHeaderValue
   InvalidToken
-  InvalidTtl
   CacheMiss
   InvalidCache
   CacheReadFailed
@@ -25,12 +24,24 @@ priv enum Protocol {
 }
 
 ///|
-struct PredicateRequest {
+struct Connection {
   protocol : Protocol
   endpoint : String
+  scope : String
   model : String
+}
+
+///|
+/// Name and instructions for one reusable judgment.
+pub(all) struct Predicate {
   name : String
   instructions : String
+}
+
+///|
+struct PredicateRequest {
+  connection : Connection
+  predicate : Predicate
   input : String
   cache_key : String
 }
@@ -58,92 +69,64 @@ fn encode_scalar_string(
 }
 
 ///|
-/// Construct an OpenAI Decisions predicate request.
-pub fn PredicateRequest::new(
+/// Configure a reusable OpenAI Decisions connection and cache scope.
+pub fn Connection::openai(
   endpoint~ : String,
   scope~ : String,
   model~ : String,
-  name~ : String,
-  instructions~ : String,
-  input~ : String,
-) -> PredicateRequest raise PredicateError {
-  predicate_request(
-    protocol=OpenAI,
-    endpoint~,
-    scope~,
-    model~,
-    name~,
-    instructions~,
-    input~,
-  )
+) -> Connection {
+  { protocol: OpenAI, endpoint, scope, model, }
 }
 
 ///|
-/// Construct a Jev predicate request. Supply a Gateway ID for Workers AI.
-pub fn PredicateRequest::jev(
+/// Configure a reusable Jev connection. Supply a Gateway ID for Workers AI.
+pub fn Connection::jev(
   endpoint~ : String,
   scope~ : String,
   gateway_id? : String,
   model? : String,
-  name~ : String,
-  instructions~ : String,
-  input~ : String,
-) -> PredicateRequest raise PredicateError {
+) -> Connection {
   let (protocol, model) = match gateway_id {
-    Some(id) => {
-      guard id =~ re"^[A-Za-z0-9_\-]+$" else { raise InvalidGatewayId }
-      (JevWorkers(id), model.unwrap_or("typesafe/jev"))
-    }
+    Some(id) => (JevWorkers(id), model.unwrap_or("typesafe/jev"))
     None => (JevSystemOne, model.unwrap_or("jev-latest"))
   }
-  predicate_request(
-    protocol~,
-    endpoint~,
-    scope~,
-    model~,
-    name~,
-    instructions~,
-    input~,
-  )
+  { protocol, endpoint, scope, model, }
 }
 
 ///|
-fn predicate_request(
-  protocol~ : Protocol,
-  endpoint~ : String,
-  scope~ : String,
-  model~ : String,
-  name~ : String,
-  instructions~ : String,
+/// Combine a connection, a predicate, and the text to evaluate.
+pub fn PredicateRequest::new(
+  connection~ : Connection,
+  predicate~ : Predicate,
   input~ : String,
 ) -> PredicateRequest raise PredicateError {
-  guard !scope.trim().is_empty() else { raise EmptyScope }
-  let version = match protocol {
+  guard !connection.scope.trim().is_empty() else { raise EmptyScope }
+  let version = match connection.protocol {
     OpenAI => "decision-kit/predicate/v1"
     JevWorkers(_) => "decision-kit/predicate/jev/v1"
     JevSystemOne => "decision-kit/predicate/jev-systemone/v1"
   }
   let identity = [
     ("version", version),
-    ("scope", scope),
-    ("endpoint", endpoint),
+    ("scope", connection.scope),
+    ("endpoint", connection.endpoint),
   ]
-  if protocol is JevWorkers(gateway_id) {
+  if connection.protocol is JevWorkers(gateway_id) {
     identity.push(("gatewayId", gateway_id))
   }
-  identity.push(("model", model))
-  identity.push(("name", name))
-  identity.push(("instructions", instructions))
+  identity.push(("model", connection.model))
+  identity.push(("name", predicate.name))
+  identity.push(("instructions", predicate.instructions))
   identity.push(("input", input))
   let framed = @buffer.Buffer()
   for pair in identity {
     let (field, text) = pair
     let encoded = encode_scalar_string(field, text)
-    framed.write_bytes(@utf8.encode("\{encoded.length()}:"))
-    framed.write_bytes(encoded)
+    framed.write_bytesview(@utf8.encode("\{encoded.length()}:")[:])
+    framed.write_bytesview(encoded[:])
   }
   let cache_key = @crypto.bytes_to_hex_string(@crypto.sha256(framed.contents()))
-  { protocol, endpoint, model, name, instructions, input, cache_key, }
+  { connection, predicate, input, cache_key, }
 }
 
 ///|
@@ -155,7 +138,7 @@ pub fn PredicateRequest::key(self : PredicateRequest) -> String {
 ///|
 /// Return the JSON request body in the selected provider's format.
 pub fn PredicateRequest::body(self : PredicateRequest) -> Json {
-  match self.protocol {
+  match self.connection.protocol {
     OpenAI => openai_body(self)
     JevWorkers(_) => jev_workers_body(self)
     JevSystemOne => jev_systemone_body(self)
@@ -165,13 +148,13 @@ pub fn PredicateRequest::body(self : PredicateRequest) -> Json {
 ///|
 fn openai_body(request : PredicateRequest) -> Json {
   {
-    "model": Json::string(request.model),
+    "model": Json::string(request.connection.model),
     "input": Json::string(request.input),
     "questions": [
       {
         "type": "predicate",
-        "name": Json::string(request.name),
-        "instructions": Json::string(request.instructions),
+        "name": Json::string(request.predicate.name),
+        "instructions": Json::string(request.predicate.instructions),
       },
     ],
   }

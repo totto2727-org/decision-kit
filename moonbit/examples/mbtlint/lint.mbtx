@@ -1,8 +1,7 @@
 ---
 import {
   "moonbitlang/async@0.22.9",
-  "moonbitlang/core/debug",
-  "moonbitlang/core/env",
+  "moonbitlang/core/path",
   "moonbitlang/x@0.5.7/fs",
   "totto2727/decision-kit@0.1.0" @decision,
   "totto2727/mbtlint@0.1.0/core" @mbtlint,
@@ -24,30 +23,24 @@ fn review_test_title(probability : Double) -> @mbtlint.Rule {
 
 ///|
 async fn main {
-  try {
-    let path = "sample_test.mbt"
-    let source = @fs.read_file_to_string(path)
-    let request = @decision.PredicateRequest::new(
-      endpoint="https://api.openai.com/v1/decisions",
-      scope="local-demo",
-      model="gpt-6-luna",
-      name="accurate",
-      instructions="Does the test title describe its assertion?",
-      input=source,
-    )
-    let probability = @decision.read_cached(
-      request,
-      cache_dir="tmp/cache",
-      ttl=3600,
-    )
-    let config = @mbtlint.Config().with_rule(review_test_title(probability))
-    let app = @mbtlint.engine(config)
-    app.run(argv=Some([path]))
-  } catch {
-    @mbtlint.LintFailed(_) => @env.exit(1)
-    err => {
-      @debug.debug(err)
-      @env.exit(2)
-    }
+  let path = "sample_test.mbt"
+  let connection = @decision.Connection::openai(
+    endpoint="https://api.openai.com/v1/decisions",
+    scope="local-demo",
+    model="gpt-6-luna",
+  )
+  let predicate : @decision.Predicate = {
+    name: "accurate",
+    instructions: "Does the test title describe its assertion?",
   }
+  let input = @fs.read_file_to_string(path)
+  let request = @decision.PredicateRequest::new(connection~, predicate~, input~)
+  let probability = @decision.read_cached(
+    request~,
+    cache_dir=@path.Path("tmp/cache"),
+    ttl=3600,
+  )
+  let config = @mbtlint.Config().with_rule(review_test_title(probability))
+  let app = @mbtlint.engine(config~)
+  app.run(argv=Some([path]))
 }

@@ -1,6 +1,6 @@
 import { Effect, Predicate, Result, Schema } from 'effect'
 
-import { BearerToken, decisionError, parseRequest } from './decision-contract.ts'
+import { decisionError, isHeaderValue, parseRequest } from './decision-contract.ts'
 import type {
   Decision,
   DecisionClient,
@@ -15,30 +15,29 @@ import type { CacheSlot } from './predicate-cache.ts'
 
 export { DecisionError } from './decision-contract.ts'
 export type {
+  Connection,
   DecisionClient,
   DecisionClientOptions,
   DecisionErrorCode,
+  Predicate,
   PredicateRequest,
   RemoteCache,
 } from './decision-contract.ts'
 
-const Ttl = Schema.Int.check(Schema.isBetween({ maximum: 2_592_000, minimum: 60 }))
 const CacheDirectory = Schema.NonEmptyString.check(Schema.makeFilter((value: string) => !value.includes('\0')))
-const isTtl = Schema.is(Ttl)
 const isCacheDirectory = Schema.is(CacheDirectory)
-const isBearerToken = Schema.is(BearerToken)
 
 type OpenDecision = Readonly<{ remote: RemoteOptions | undefined; slot: CacheSlot; snapshot: PredicateRequest }>
 
 const validateOptions = (options: DecisionClientOptions): Effect.Effect<DecisionClientOptions, DecisionError> => {
-  if (!isTtl(options.ttlSeconds)) {
-    return Effect.fail(decisionError('invalid-configuration', 'ttlSeconds must be an integer from 60 to 2592000.'))
+  if (!Number.isInteger(options.ttlSeconds)) {
+    return Effect.fail(decisionError('invalid-configuration', 'ttlSeconds must be an integer.'))
   }
   if (!isCacheDirectory(options.cacheDir)) {
     return Effect.fail(decisionError('invalid-configuration', 'A caller-private cache directory is required.'))
   }
-  if (options.mode === 'remote' && !isBearerToken(options.token)) {
-    return Effect.fail(decisionError('invalid-configuration', 'Remote mode requires a valid bearer token.'))
+  if (options.mode === 'remote' && !isHeaderValue(options.token)) {
+    return Effect.fail(decisionError('invalid-configuration', 'The token contains an invalid HTTP header character.'))
   }
   return Effect.succeed(options)
 }

@@ -8,17 +8,16 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1795168223,
-        "narHash": "sha256-+Q5gvGC2PAURDgBsJRAHaAGprrJ6g9aAzi1MsgFO/+c=",
+        "lastModified": 1796041912,
+        "narHash": "sha256-0doWcDrZuu1K2rao0UoXa4mHzMMxcejB2LlD0CqlmfE=",
         "owner": "moonbit-community",
         "repo": "moonbit-overlay",
-        "rev": "85573a36872d7fa6f8753ea0da7bdbe056d6301f",
+        "rev": "be597cf50087d0a530b1b8eb10afa97d578d7fa2",
         "type": "github"
       },
       "original": {
         "owner": "moonbit-community",
         "repo": "moonbit-overlay",
-        "rev": "85573a36872d7fa6f8753ea0da7bdbe056d6301f",
         "type": "github"
       }
     },
@@ -50,11 +49,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1791885023,
-        "narHash": "sha256-C3alQ2MEt0zVrUSho5NUDo3jmhbff72++bfwoqT9Omo=",
+        "lastModified": 1795894162,
+        "narHash": "sha256-gd/ELBtxxNGVD6f4pGBsQw3E/Yd6u0qfbZHT2E7NGvQ=",
         "owner": "numtide",
         "repo": "treefmt-nix",
-        "rev": "0d6d739a833ba9a9c93034862e4a7b061a062a1c",
+        "rev": "36bb2486e0426bb2b4bee60f62378aa45f8a74e2",
         "type": "github"
       },
       "original": {

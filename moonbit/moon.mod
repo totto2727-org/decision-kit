@@ -10,13 +10,12 @@ description = "Cache-first predicates for OpenAI Decisions and TypeSafe Jev"
 
 readme = "README.mbt.md"
 
-preferred_target = "native"
-
-supported_targets = "native"
+supported_targets = "+native+wasm"
 
 source = "src"
 
 import {
   "moonbitlang/async@0.22.9",
   "moonbitlang/x@0.5.7",
+  "moonbitstack/moonurl@0.3.1",
 }

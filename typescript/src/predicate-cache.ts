@@ -2,16 +2,14 @@
 import { createHash } from 'node:crypto'
 // oxlint-disable-next-line rules/no-node-imports -- Oxlint rule visitors cannot suspend while reading the cache.
 import { readFileSync } from 'node:fs'
-// oxlint-disable-next-line rules/no-node-imports -- Exclusive open modes and atomic replacement protect shared cache files.
-import { mkdir, open, rename, unlink } from 'node:fs/promises'
 // oxlint-disable-next-line rules/no-node-imports -- Resolve cache files using Node host path semantics.
 import Path from 'node:path'
 
-import { Clock, Effect, Predicate, Schema } from 'effect'
-import { SecureRandom } from 'effect/crypto'
+import { NodeFileSystem } from '@effect/platform-node'
+import { Clock, Effect, FileSystem, Predicate, Schema } from 'effect'
 
 import { decisionError, Probability } from './decision-contract.ts'
-import type { Decision, DecisionError, PredicateRequest } from './decision-contract.ts'
+import type { Connection, Decision, DecisionError, PredicateRequest } from './decision-contract.ts'
 
 const MillisPerSecond = 1000
 const PrivateDirectory = 0o700
@@ -30,20 +28,19 @@ const decodeCache = Schema.decodeEffect(Schema.fromJsonString(CacheRecord))
 const isMissingFile = Schema.is(Schema.Struct({ code: Schema.Literal('ENOENT') }))
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
-const keyPrefix = (request: PredicateRequest): string[] => {
-  const { scope, endpoint } = request
-  if (request.provider !== 'jev') {
+const keyPrefix = (connection: Connection): string[] => {
+  const { scope, endpoint } = connection
+  if (connection.provider !== 'jev') {
     return ['decision-kit/predicate/v1', scope, endpoint]
   }
-  if (Predicate.isNullish(request.gatewayId)) {
+  if (Predicate.isNullish(connection.gatewayId)) {
     return ['decision-kit/predicate/jev-systemone/v1', scope, endpoint]
   }
-  return ['decision-kit/predicate/jev/v1', scope, endpoint, request.gatewayId]
+  return ['decision-kit/predicate/jev/v1', scope, endpoint, connection.gatewayId]
 }
 
-export const hashRequest = (request: PredicateRequest): string => {
-  const { model, name, instructions, input } = request
-  const fields = [...keyPrefix(request), model, name, instructions, input]
+export const hashRequest = ({ connection, input, predicate }: PredicateRequest): string => {
+  const fields = [...keyPrefix(connection), connection.model, predicate.name, predicate.instructions, input]
   const hash = createHash('sha256')
   fields.forEach((field) => {
     hash.update(`${Buffer.byteLength(field, 'utf8')}:`, 'ascii')
@@ -98,47 +95,25 @@ export const readCache = ({ path, key, ttl }: CacheSlot): Decision =>
     return record.probability
   })
 
-const writeRecord = async (slot: CacheSlot, record: typeof CacheRecord.Type, nonce: string): Promise<void> => {
-  const temporaryPath = Path.join(slot.dir, `.${record.key}.${nonce}.tmp`)
-  await mkdir(slot.dir, { mode: PrivateDirectory, recursive: true })
-  const file = await open(temporaryPath, 'wx', PrivateFile)
-  try {
-    try {
-      await file.writeFile(JSON.stringify(record), 'utf8')
-    } finally {
-      await file.close()
-    }
-    await rename(temporaryPath, slot.path)
-  } finally {
-    try {
-      await unlink(temporaryPath)
-    } catch {
-      // The temporary path no longer exists after a successful rename.
-    }
-  }
-}
-
 export const writeCache = (slot: CacheSlot, probability: number): Effect.Effect<void, DecisionError> =>
-  nowSeconds.pipe(
-    Effect.flatMap((createdAt) =>
-      Effect.gen(function* () {
-        const random = yield* SecureRandom.SecureRandom
-        const nonce = yield* random.uuidV4()
-        yield* Effect.tryPromise({
-          catch: () => decisionError('cache-write', 'Could not write the local predicate decision.'),
-          try: async () =>
-            writeRecord(
-              slot,
-              {
-                createdAt,
-                expiresAt: createdAt + slot.ttl,
-                key: slot.key,
-                probability,
-                version: CacheVersion,
-              },
-              nonce,
-            ),
-        })
-      }).pipe(Effect.provide(SecureRandom.layerWebCrypto), Effect.uninterruptible),
-    ),
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const createdAt = yield* nowSeconds
+    const record: typeof CacheRecord.Type = {
+      createdAt,
+      expiresAt: createdAt + slot.ttl,
+      key: slot.key,
+      probability,
+      version: CacheVersion,
+    }
+    yield* fs.makeDirectory(slot.dir, { mode: PrivateDirectory, recursive: true })
+    const temporaryDir = yield* fs.makeTempDirectoryScoped({ directory: slot.dir, prefix: 'decision-kit-' })
+    const temporaryPath = Path.join(temporaryDir, 'record.json')
+    yield* fs.writeFileString(temporaryPath, JSON.stringify(record), { flag: 'wx', mode: PrivateFile })
+    yield* fs.rename(temporaryPath, slot.path)
+  }).pipe(
+    Effect.scoped,
+    Effect.uninterruptible,
+    Effect.provide(NodeFileSystem.layer),
+    Effect.mapError(() => decisionError('cache-write', 'Could not write the local predicate decision.')),
   )

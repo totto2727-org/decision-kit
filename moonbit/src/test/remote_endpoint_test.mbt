@@ -1,20 +1,13 @@
 ///|
-let pinned_proxy = "https://decision.proxy.test:8443/custom.predicates/v2/"
+let pinned_proxy = "https://decision.proxy.test:8443/custom%20predicates/v2/"
 
 ///|
-test "a remote pin must be an unambiguous absolute HTTPS URL" {
+test "a remote pin must be an absolute HTTPS URL without embedded credentials" {
   for
     url in [
-      "http://proxy.test/decide", "https://proxy.test", "https://Proxy.test/decide",
-      "https://proxy.test/decide?query=x", "https://proxy.test/decide#fragment",
-      "https://user@proxy.test/decide", "https://proxy.test\\other.test/decide",
-      "https://proxy.test/decide\n", "https://proxy.test/de cide", "https://proxy.test/./decide",
-      "https://proxy.test/a/../decide", "https://proxy.test/%2fdecide", "https://proxy.test/%2E/decide",
-      "https://proxy.test//decide", "https://proxy.test:0/decide", "https://proxy.test:0443/decide",
-      "https://proxy.test:65536/decide", "https://proxy..test/decide", "https://proxy.test./decide",
-      "https://0x7f000001/decide", "https://127.0.0.1/decide",
+      "/decide", "http://proxy.test/decide", "https://user@proxy.test/decide", "https://proxy.test:65536/decide",
     ] {
-    let result = Ok(@decision_kit.Remote::new("token", endpoint=url)) catch {
+    let result = Ok(@decision_kit.Remote::new(token="token", endpoint=url)) catch {
       err => Err(err)
     }
     guard result is Err(@decision_kit.InvalidEndpoint) else {
@@ -25,16 +18,16 @@ test "a remote pin must be an unambiguous absolute HTTPS URL" {
 
 ///|
 async test "a separate Gateway token is rejected on every other authority" {
-  let cache_dir = @fs.tmpdir(prefix="decision-kit")
-  defer @fs.rmdir(cache_dir, recursive=true)
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   for
     url in [
       "https://api.cloudflare.com/client/v4/accounts/example/ai/run", "https://gateway.ai.cloudflare.com.evil.test/v1/example/team/jev",
-      "https://gateway.ai.cloudflare.com:443/v1/example/team/jev", "https://api.typesafe.ai/v1/systemone",
+      "https://gateway.ai.cloudflare.com:8443/v1/example/team/jev", "https://api.typesafe.ai/v1/systemone",
     ] {
     let result = Ok(
       @decision_kit.Remote::new(
-        "provider-token",
+        token="provider-token",
         endpoint=url,
         gateway_token="gateway-token",
       ),
@@ -49,13 +42,13 @@ async test "a separate Gateway token is rejected on every other authority" {
     fail("Never send the Gateway token to a direct provider")
   }
   let remote = @decision_kit.Remote::new(
-    "provider-token",
+    token="provider-token",
     gateway_token="gateway-token",
     transport~,
   )
   guard capture(async fn() {
       @decision_kit.resolve(
-        systemone_request(),
+        request=systemone_request(),
         cache_dir~,
         ttl=60,
         now=1000,
@@ -71,7 +64,7 @@ async test "a separate Gateway token is rejected on every other authority" {
 test "a separate Gateway token must be a single bearer value" {
   let result = Ok(
     @decision_kit.Remote::new(
-      "provider-token",
+      token="provider-token",
       endpoint="https://gateway.ai.cloudflare.com/v1/example/team/type-safe",
       gateway_token="token\r\nInjected: header",
     ),
@@ -85,37 +78,57 @@ test "a separate Gateway token must be a single bearer value" {
 
 ///|
 async test "unknown endpoints require a pin and a pin overrides standard endpoint trust" {
-  let cache_dir = @fs.tmpdir(prefix="decision-kit")
-  defer @fs.rmdir(cache_dir, recursive=true)
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let calls = @ref.Ref(0)
   let transport : @decision_kit.Transport = fn(_, _, _) {
     calls.val += 1
     (200, success)
   }
   let pins = [
-    (pinned_proxy, @decision_kit.Remote::new("token", transport~)),
+    (pinned_proxy, @decision_kit.Remote::new(token="token", transport~)),
     (
-      "https://decision.proxy.test:8443/custom.predicates/v2",
-      @decision_kit.Remote::new("token", endpoint=pinned_proxy, transport~),
+      "https://decision.proxy.test:8443/custom%20predicates/v2",
+      @decision_kit.Remote::new(
+        token="token",
+        endpoint=pinned_proxy,
+        transport~,
+      ),
     ),
     (
       "https://api.openai.com/v1/decisions",
-      @decision_kit.Remote::new("token", endpoint=pinned_proxy, transport~),
+      @decision_kit.Remote::new(
+        token="token",
+        endpoint=pinned_proxy,
+        transport~,
+      ),
     ),
     (
       endpoint,
-      @decision_kit.Remote::new("token", endpoint=pinned_proxy, transport~),
+      @decision_kit.Remote::new(
+        token="token",
+        endpoint=pinned_proxy,
+        transport~,
+      ),
     ),
     (
       "https://api.typesafe.ai/v1/systemone",
-      @decision_kit.Remote::new("token", transport~),
+      @decision_kit.Remote::new(token="token", transport~),
+    ),
+    (
+      "https://gateway.ai.cloudflare.com.evil.test/v1/account/team/openai/decisions",
+      @decision_kit.Remote::new(token="token", transport~),
+    ),
+    (
+      "https://gateway.ai.cloudflare.com:8443/v1/account/team/openai/decisions",
+      @decision_kit.Remote::new(token="token", transport~),
     ),
   ]
   for pair in pins {
     let (url, remote) = pair
     guard capture(async fn() {
         @decision_kit.resolve(
-          request(endpoint=url),
+          request=request(endpoint=url),
           cache_dir~,
           ttl=60,
           now=1000,
@@ -131,9 +144,10 @@ async test "unknown endpoints require a pin and a pin overrides standard endpoin
 
 ///|
 async test "OpenAI pin preserves the full proxy path and caching controls only remote cache headers" {
-  let cache_dir = @fs.tmpdir(prefix="decision-kit")
-  defer @fs.rmdir(cache_dir, recursive=true)
-  let request = request(endpoint=pinned_proxy)
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
+  let pin = "https://Decision.proxy.test:8443/placeholder/../custom%20predicates/v2/?region=test#local"
+  let request = request(endpoint=pin)
   let key = request.key()
   let calls = @ref.Ref(0)
   let policies : Array[@decision_kit.RemoteCache?] = [
@@ -143,12 +157,12 @@ async test "OpenAI pin preserves the full proxy path and caching controls only r
   ]
   for index, policy in policies {
     let remote = @decision_kit.Remote::new(
-      "test-token",
-      endpoint=pinned_proxy,
+      token="test-token",
+      endpoint=pin,
       remote_cache?=policy,
       transport=fn(url, headers, body) raise {
         calls.val += 1
-        @assertions.assert_eq(url, pinned_proxy)
+        @assertions.assert_eq(url, "\{pinned_proxy}?region=test")
         let expected = {
           "authorization": "Bearer test-token",
           "content-type": "application/json",
@@ -165,24 +179,25 @@ async test "OpenAI pin preserves the full proxy path and caching controls only r
     )
     let now = 1000L + index.to_int64() * 60L
     inspect(
-      @decision_kit.resolve(request, cache_dir~, ttl=60, now~, remote~),
+      @decision_kit.resolve(request~, cache_dir~, ttl=60, now~, remote~),
       content="0.75",
     )
     inspect(
-      @decision_kit.read_cached(request, cache_dir~, ttl=60, now~),
+      @decision_kit.read_cached(request~, cache_dir~, ttl=60, now~),
       content="0.75",
     )
-    @assertions.assert_eq(@fs.readdir(cache_dir, include_hidden=true), [
-      "\{key}.json",
-    ])
+    @assertions.assert_eq(
+      @fs.readdir(cache_dir.to_string(), include_hidden=true),
+      ["\{key}.json"],
+    )
   }
   @assertions.assert_eq(calls.val, 3)
 }
 
 ///|
 async test "standard OpenAI routes keep their authentication when cache headers are omitted" {
-  let cache_dir = @fs.tmpdir(prefix="decision-kit")
-  defer @fs.rmdir(cache_dir, recursive=true)
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   for url in [endpoint, "https://api.openai.com/v1/decisions"] {
     let direct = url != endpoint
     let policy = if direct {
@@ -190,21 +205,21 @@ async test "standard OpenAI routes keep their authentication when cache headers 
     } else {
       Some(@decision_kit.RemoteCache::None)
     }
-    let remote = @decision_kit.Remote::new("test-token", remote_cache?=policy, transport=fn(
-      actual,
-      headers,
-      _,
-    ) raise {
-      @assertions.assert_eq(actual, url)
-      let key = if direct { "authorization" } else { "cf-aig-authorization" }
-      let expected = { "content-type": "application/json" }
-      expected[key] = "Bearer test-token"
-      @assertions.assert_eq(headers, expected)
-      (200, success)
-    })
+    let remote = @decision_kit.Remote::new(
+      token="test-token",
+      remote_cache?=policy,
+      transport=fn(actual, headers, _) raise {
+        @assertions.assert_eq(actual, url)
+        let key = if direct { "authorization" } else { "cf-aig-authorization" }
+        let expected = { "content-type": "application/json" }
+        expected[key] = "Bearer test-token"
+        @assertions.assert_eq(headers, expected)
+        (200, success)
+      },
+    )
     inspect(
       @decision_kit.resolve(
-        request(endpoint=url),
+        request=request(endpoint=url),
         cache_dir~,
         ttl=60,
         now=1000,

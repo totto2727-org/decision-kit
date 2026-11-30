@@ -29,7 +29,7 @@ export default defineConfig({
   },
   pack: {
     clean: true,
-    deps: { neverBundle: [/^effect(?:\/|$)/u] },
+    deps: { neverBundle: [/^effect(?:\/|$)/u, /^@effect\/platform-node(?:\/|$)/u] },
     dts: true,
     entry: ['typescript/src/decision-kit.ts'],
     fixedExtension: false,
@@ -57,6 +57,10 @@ export default defineConfig({
       fix: {
         command: 'vp check --fix',
       },
+      'moonbit:build': 'moon build --target wasm,native',
+      'moonbit:check': ['moon fmt --check', 'moon check --target wasm,native --deny-warn'],
+      'moonbit:fix': 'moon fmt',
+      'moonbit:test': 'moon test --target wasm,native',
       package: {
         cache: { output: ['tmp/totto2727-decision-kit-*.tgz'] },
         command: 'pnpm pack --pack-destination ../tmp',
@@ -65,10 +69,6 @@ export default defineConfig({
       },
       test: {
         command: 'vp test run',
-        dependsOn: ['build'],
-      },
-      'test:oxlint': {
-        command: 'vp test run typescript/examples/oxlint/plugin.test.ts',
         dependsOn: ['build'],
       },
     },

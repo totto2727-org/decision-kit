@@ -3,12 +3,11 @@
 ## Repository structure
 
 - `typescript/` is the public npm package `@totto2727/decision-kit`. The workspace root stays private.
-- `moonbit/` is the native MoonBit module `totto2727/decision-kit` and a private Vite+ workspace package.
+- `moonbit/` is the MoonBit module `totto2727/decision-kit` and a private Vite+ workspace package. It supports Wasm and native.
 - Each binding keeps its library code in its `src/` directory.
 - `moonbit/fixtures/` contains shared protocol test vectors.
 - `typescript/examples/oxlint/` and `moonbit/examples/mbtlint/` show cache-only lint integrations.
-- `vite.config.ts` defines TypeScript formatting, linting, tests, packaging, and tasks.
-- `moonbit/vite.config.ts` defines the MoonBit tasks.
+- `vite.config.ts` defines the tasks for both libraries.
 - `.github/workflows/ci.yml` validates the libraries independently and `.github/workflows/publish.yml` starts both release jobs on pushes to `main`.
 
 ## TypeScript development
@@ -22,9 +21,9 @@ vp run ci
 ```
 
 The root Nix shell supplies nixfmt and enables local Git hooks through `vp config`.
-It supplies the pinned MoonBit toolchain on Apple Silicon macOS and x86-64 Linux.
+It supplies `moonbit-bin.latest` from the overlay in `flake.lock` on Apple Silicon macOS and x86-64 Linux.
 Use `nix develop .#ci` for the hook-free shell.
-Run `vp run check`, `vp run test`, `vp run build`, `vp run package`, or `vp run test:oxlint` for individual checks.
+Run `vp run check`, `vp run test`, `vp run build`, or `vp run package` for individual checks.
 Use `vp run fix` for formatting and supported lint fixes.
 
 Keep pnpm as the only package manager and retain the 24-hour minimum release age in strict mode.
@@ -42,10 +41,10 @@ The TypeScript check builds the package first so the Oxlint example can resolve 
 Enter `nix develop .#ci` at the repository root, then run the tasks you need:
 
 ```sh
-vp run decision-kit-moonbit#fix
-vp run decision-kit-moonbit#check
-vp run decision-kit-moonbit#build
-vp run decision-kit-moonbit#test
+vp run moonbit:fix
+vp run moonbit:check
+vp run moonbit:build
+vp run moonbit:test
 ```
 
 Keep `moonbit/README.mbt.md` as the source for Mooncakes.
@@ -76,5 +75,5 @@ Keep both validation jobs on pull requests and pushes to `main`.
 Keep both library publication jobs enabled on pushes to `main`. Do not publish from pull requests.
 Configure the npm Trusted Publisher for `totto2727-org/decision-kit` and the exact workflow filename `publish.yml`.
 The npm job stages only `@totto2727/decision-kit` with OIDC provenance. An npm maintainer approves the staged version for public release using 2FA.
-The Mooncakes job uses `MOONCAKES_TOKEN` and publishes the module at `moonbit/` with the pinned MoonBit shell.
+The Mooncakes job uses `MOONCAKES_TOKEN` and publishes the module at `moonbit/` with the shared MoonBit shell.
 Bump the corresponding package version for each release. If npm requires a first authenticated release to register the trusted publisher, the package owner must bootstrap it.

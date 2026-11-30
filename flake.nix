@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.1";
     moonbit-overlay = {
-      url = "github:moonbit-community/moonbit-overlay/85573a36872d7fa6f8753ea0da7bdbe056d6301f";
+      url = "github:moonbit-community/moonbit-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -37,7 +37,7 @@
               pkgs.nixfmt
             ]
             ++ pkgs.lib.optionals (builtins.hasAttr system moonbit-overlay.packages) [
-              pkgs.moonbit-bin."v0.10.22+124d61d05+738607b"
+              pkgs.moonbit-bin.latest
             ];
             shellHook = ''
               vp config

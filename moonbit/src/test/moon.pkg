@@ -3,6 +3,7 @@ import {
   "moonbitlang/async",
   "moonbitlang/async/fs",
   "moonbitlang/core/json",
+  "moonbitlang/core/path",
   "moonbitlang/core/ref",
   "moonbitlang/core/test" @assertions,
 } for "test"

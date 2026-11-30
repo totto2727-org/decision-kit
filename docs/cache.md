@@ -36,7 +36,8 @@ The JSON fields are `version`, `key`, `createdAt`, `expiresAt`, and `probability
 The timestamps use integer Unix seconds.
 `probability` is a finite number from `0` to `1`.
 
-The requested time to live is an integer from `60` to `2592000` seconds.
+Set the time to live in whole seconds.
+A time to live of zero or less makes every lookup a cache miss.
 A record is valid only if its version and key match and `createdAt <= now < min(expiresAt, createdAt + requestedTTL)`.
 A missing, expired, or future-dated record is a cache miss, not a probability of `0`.
 

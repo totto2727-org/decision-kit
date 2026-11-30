@@ -11,9 +11,8 @@ Use the complete contents of `sample_test.mbt` as the input, including the final
 With both modules available to Moon, run this command from `moonbit/examples/mbtlint`:
 
 ```sh
-moon run --target native lint.mbtx
+moon run lint.mbtx
 ```
 
 The engine prints diagnostics for `sample_test.mbt`.
-The script exits with `1` for a lint error or `0` if linting passes.
-An unavailable judgment or another execution error exits with `2`.
+The command fails on a lint error or an unavailable judgment.
