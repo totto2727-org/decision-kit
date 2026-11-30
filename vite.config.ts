@@ -63,10 +63,7 @@ export default defineConfig({
         },
         command: 'vp pack',
       },
-      'typescript:check': {
-        command: 'vp check',
-        dependsOn: ['typescript:build'],
-      },
+      'typescript:check': 'vp check',
       'typescript:ci': { command: '', dependsOn: ['typescript:check', 'typescript:test', 'package'] },
       'typescript:fix': {
         command: 'vp check --fix',

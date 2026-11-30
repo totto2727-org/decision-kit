@@ -31,7 +31,8 @@ const plugin: Plugin = {
               return
             }
             const request = requestForTestTitle(title.value, context.sourceCode.getText(callback))
-            const decision = snapshot.lookup(request)
+            // oxlint-disable-next-line rules/no-effect-runtime-run -- The Oxlint visitor is the synchronous host boundary.
+            const decision = Effect.runSync(Effect.result(snapshot.lookup(request)))
             if (Result.isFailure(decision)) {
               context.report({ data: { code: decision.failure.code }, messageId: 'unavailable', node: title })
             } else if (decision.success < probabilityThreshold) {

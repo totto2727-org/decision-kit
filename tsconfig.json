@@ -5,7 +5,8 @@
     "module": "NodeNext",
     "noEmit": true,
     "paths": {
-      "#fixtures/*": ["./moonbit/fixtures/*"]
+      "#fixtures/*": ["./moonbit/fixtures/*"],
+      "@totto2727/decision-kit": ["./typescript/src/decision-kit.ts"]
     },
     "types": ["node"]
   },

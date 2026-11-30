@@ -5,8 +5,15 @@ import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect
 import type { HttpClientRequest } from 'effect/http'
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
-import { createDecisionClient, DecisionError, loadDecisionSnapshot, predicateKey } from './decision-kit.ts'
-import type { Connection, DecisionClient, DecisionErrorCode, PredicateRequest, RemoteCache } from './decision-kit.ts'
+import { createDecisionClient, loadDecisionSnapshot, predicateKey } from './decision-kit.ts'
+import type {
+  Connection,
+  DecisionClient,
+  DecisionError,
+  DecisionErrorCode,
+  PredicateRequest,
+  RemoteCache,
+} from './decision-kit.ts'
 
 const connection = {
   endpoint: 'https://gateway.ai.cloudflare.com/v1/mock/gateway/openai/decisions',
@@ -72,8 +79,10 @@ const useCache = async (onTestFinished: (cleanup: () => Promise<void>) => void):
   return run(fileSystem.makeTempDirectoryScoped({ prefix: 'decision-kit-test-' }).pipe(Scope.provide(scope)))
 }
 
-const lookup = (client: DecisionClient, input: PredicateRequest): Effect.Effect<Result.Result<number, DecisionError>> =>
-  Effect.result(client.lookup(input))
+const lookup = (
+  client: Pick<DecisionClient, 'lookup'>,
+  input: PredicateRequest,
+): Effect.Effect<Result.Result<number, DecisionError>> => Effect.result(client.lookup(input))
 
 type MockTransport = (request: HttpClientRequest.HttpClientRequest, url: URL) => Promise<Response>
 
@@ -116,6 +125,16 @@ const withEndpoint = (candidate: PredicateRequest, endpoint: string): PredicateR
   connection: { ...candidate.connection, endpoint },
 })
 
+const withConnectionField = (field: string, value: string): PredicateRequest => ({
+  ...request,
+  connection: { ...connection, [field]: value },
+})
+
+const withPredicateField = (field: string, value: string): PredicateRequest => ({
+  ...request,
+  predicate: { ...predicate, [field]: value },
+})
+
 const cacheRecord = (now: number, probability = 0): object => ({
   createdAt: now,
   expiresAt: now + 500,
@@ -133,29 +152,36 @@ describe('predicate decisions', () => {
     vi.restoreAllMocks()
   })
 
-  test('hashes v1 byte lengths, preserves Unicode, and rejects lone surrogates', () => {
+  test('hashes v1 byte lengths, preserves Unicode, and rejects lone surrogates', async () => {
     expect.hasAssertions()
-    expect(predicateKey(request)).toBe(key)
-    expect(predicateKey({ ...request, connection: { ...connection, provider: 'openai-decisions' } })).toBe(key)
-    const changed = { ...request, input: 'e\u0301' }
-    expect(predicateKey(changed)).not.toBe(predicateKey({ ...request, input: 'é' }))
-    expect(predicateKey({ ...request, input: 'c', predicate: { ...predicate, instructions: 'ab' } })).not.toBe(
-      predicateKey({ ...request, input: 'bc', predicate: { ...predicate, instructions: 'a' } }),
-    )
-    Object.keys(connection).forEach((field) => {
-      expect(predicateKey({ ...request, connection: { ...connection, [field]: 'changed' } })).not.toBe(key)
-      expect(() => predicateKey({ ...request, connection: { ...connection, [field]: '\uD800' } })).toThrow(
-        DecisionError,
-      )
-    })
-    Object.keys(predicate).forEach((field) => {
-      expect(predicateKey({ ...request, predicate: { ...predicate, [field]: 'changed' } })).not.toBe(key)
-      expect(() => predicateKey({ ...request, predicate: { ...predicate, [field]: '\uD800' } })).toThrow(DecisionError)
-    })
-    expect(() => predicateKey({ ...request, input: '\uD800' })).toThrow(DecisionError)
-    const blankScopes = ['', ' \t\n']
-    blankScopes.forEach((scope) => {
-      expect(() => predicateKey({ ...request, connection: { ...connection, scope } })).toThrow(DecisionError)
+    const explicit = {
+      ...request,
+      connection: { ...connection, provider: 'openai-decisions' },
+    } satisfies PredicateRequest
+    await expect(run(Effect.forEach([request, explicit], predicateKey))).resolves.toStrictEqual([key, key])
+    const distinct = [
+      { ...request, input: 'e\u0301' },
+      { ...request, input: 'é' },
+      { ...request, input: 'c', predicate: { ...predicate, instructions: 'ab' } },
+      { ...request, input: 'bc', predicate: { ...predicate, instructions: 'a' } },
+    ]
+    const digests = await run(Effect.forEach(distinct, predicateKey))
+    expect(new Set(digests).size).toBe(distinct.length)
+    const changedFields = (value: string): PredicateRequest[] => [
+      ...Object.keys(connection).map((field) => withConnectionField(field, value)),
+      ...Object.keys(predicate).map((field) => withPredicateField(field, value)),
+    ]
+    const changed = await run(Effect.forEach(changedFields('changed'), predicateKey))
+    expect(changed).not.toContain(key)
+    const malformed = [
+      ...changedFields('\uD800'),
+      { ...request, input: '\uD800' },
+      withConnectionField('scope', ''),
+      withConnectionField('scope', ' \t\n'),
+    ]
+    const failures = await run(Effect.forEach(malformed, (candidate) => Effect.result(predicateKey(candidate))))
+    failures.forEach((failure) => {
+      expect(failure).toMatchObject({ failure: { code: 'invalid-request' } })
     })
   })
 
@@ -169,14 +195,14 @@ describe('predicate decisions', () => {
     const record = JSON.stringify(cacheRecord(now, 0.75))
     await run(fileSystem.writeFileString(path, record))
     const reused = { connection: { ...connection }, input: request.input, predicate: { ...predicate } }
-    expect(predicateKey(reused)).toBe(key)
+    await expect(run(predicateKey(reused))).resolves.toBe(key)
     await expect(run(lookup(client, reused))).resolves.toStrictEqual(Result.succeed(0.75))
     const replacements = [
       { ...reused, connection: { ...connection, scope: 'tenant:elsewhere' } },
       { ...reused, predicate: { ...predicate, instructions: 'Is this reproducible?' } },
       { ...reused, input: 'A different incident' },
     ]
-    const keys = replacements.map((replacement) => predicateKey(replacement))
+    const keys = await run(Effect.forEach(replacements, predicateKey))
     expect(new Set([key, ...keys]).size).toBe(4)
     const lookups = Effect.forEach(replacements, (replacement) => lookup(client, replacement))
     await expect(run(lookups)).resolves.toMatchObject(replacements.map(() => ({ failure: { code: 'cache-miss' } })))
@@ -194,7 +220,7 @@ describe('predicate decisions', () => {
     expect(transport).not.toHaveBeenCalled()
     await expect(run(fileSystem.readDirectory(cacheDir))).resolves.toStrictEqual([])
     const empty = await run(loadDecisionSnapshot({ cacheDir, ttlSeconds }))
-    assertFailure(empty.lookup(request), 'cache-miss')
+    assertFailure(await run(lookup(empty, request)), 'cache-miss')
     const offline = createDecisionClient({ cacheDir, ttlSeconds })
     assertFailure(await resolution(offline, request), 'cache-miss')
     expect(transport).not.toHaveBeenCalled()
@@ -203,11 +229,11 @@ describe('predicate decisions', () => {
     await expect(run(offlineRead)).resolves.toBe(0.75)
     const snapshot = await run(loadDecisionSnapshot({ cacheDir, ttlSeconds }))
     await run(fileSystem.remove(paths.join(cacheDir, filename)))
-    expect(snapshot.lookup(request)).toStrictEqual(Result.succeed(0.75))
-    assertFailure(empty.lookup(request), 'cache-miss')
+    await expect(run(snapshot.lookup(request))).resolves.toBe(0.75)
+    assertFailure(await run(lookup(empty, request)), 'cache-miss')
     assertFailure(await run(lookup(offline, request)), 'cache-miss')
     vi.setSystemTime(now + ttlSeconds * 1000)
-    assertFailure(snapshot.lookup(request), 'cache-miss')
+    assertFailure(await run(lookup(snapshot, request)), 'cache-miss')
   })
 
   test('accepts only valid cache records within both freshness windows', async ({ onTestFinished }) => {
@@ -335,10 +361,10 @@ describe('predicate decisions', () => {
       )
       .mockResolvedValueOnce(Response.json(answerBody))
     const client = remoteClient(cacheDir, transport)
-    const jevKey = predicateKey(candidate)
+    const jevKey = await run(predicateKey(candidate))
+    const otherKeys = await run(Effect.forEach([jevRequest, alternateGateway], predicateKey))
     expect(jevKey).not.toBe(key)
-    expect(jevKey).not.toBe(predicateKey(jevRequest))
-    expect(jevKey).not.toBe(predicateKey(alternateGateway))
+    expect(otherKeys).not.toContain(jevKey)
     await expect(resolve(client, candidate)).resolves.toBe(0.25)
     await expect(resolve(client, candidate)).resolves.toBe(0.25)
     expect(transport).toHaveBeenCalledOnce()
@@ -461,7 +487,7 @@ describe('predicate decisions', () => {
   }) => {
     const candidate = withEndpoint(request, 'https://api.openai.com/v1/decisions')
     const cacheDir = await useCache(onTestFinished)
-    const requestKey = predicateKey(candidate)
+    const requestKey = await run(predicateKey(candidate))
     const transport = vi.fn<MockTransport>().mockResolvedValue(Response.json(answerBody))
     const cloudflare = remoteClient(cacheDir, transport, { remoteCache: 'cloudflare' })
     await expect(resolve(cloudflare, candidate)).resolves.toBe(0.75)
@@ -563,12 +589,13 @@ describe('predicate decisions', () => {
       'cf-aig-authorization': `Bearer ${gatewayToken}`,
       'content-type': 'application/json',
     }
+    const requestKey = await run(predicateKey(candidate))
     expect(headers).toStrictEqual([
       { 'cf-aig-authorization': 'Bearer mock-token', 'content-type': 'application/json' },
       separateAuth,
       {
         ...separateAuth,
-        'cf-aig-cache-key': `decision-v1-${predicateKey(candidate)}`,
+        'cf-aig-cache-key': `decision-v1-${requestKey}`,
         'cf-aig-cache-ttl': `${ttlSeconds}`,
         'cf-aig-skip-cache': 'false',
       },

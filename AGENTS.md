@@ -34,8 +34,11 @@ Use the shared `@totto2727/oxlint` library preset, including type-aware checks.
 Write TypeScript tests for the Vite+ test runner and MoonBit tests for Moon. Do not add a separate test runner or standalone JavaScript test scripts.
 The Oxlint sample is a TypeScript fixture for the plugin test.
 Keep Effect external to the ESM bundle.
+Return Effects from library code and compose them without calling an Effect runtime.
+Run Effects only at application, host callback, or test entry points.
 The SDK package exports the generated JavaScript and TypeScript declarations from `typescript/dist/`.
-The TypeScript check builds the package first so the Oxlint example can resolve the public declarations.
+The TypeScript check resolves the public entry point from source and does not require a build.
+The real Oxlint test loads the built npm entry point when it launches Oxlint.
 `vp run package` creates a local archive in `tmp/` without publishing it.
 
 ## MoonBit development

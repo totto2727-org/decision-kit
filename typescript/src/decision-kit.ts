@@ -1,4 +1,4 @@
-import { Effect, Predicate, Result, Schema } from 'effect'
+import { Effect, Predicate, Schema } from 'effect'
 
 import { decisionError, isHeaderValue, parseRequest } from './decision-contract.ts'
 import type {
@@ -80,20 +80,14 @@ export const createDecisionClient = (options: DecisionClientOptions): DecisionCl
 /**
  * Compute the provider-specific v1 SHA-256 digest.
  * @param {PredicateRequest} request The predicate request.
- * @returns {string} The lowercase hexadecimal digest.
+ * @returns {Effect.Effect<string, DecisionError>} The lowercase hexadecimal digest or a request error.
  */
-export const predicateKey = (request: PredicateRequest): string => {
-  const parsed = parseRequest(request)
-  if (Result.isFailure(parsed)) {
-    throw parsed.failure
-  }
-  // oxlint-disable-next-line rules/no-effect-runtime-run -- The platform digest is synchronous; keep the public key helper pure.
-  return Effect.runSync(hashRequest(parsed.success))
-}
+export const predicateKey = (request: PredicateRequest): Effect.Effect<string, DecisionError> =>
+  Effect.suspend(() => Effect.fromResult(parseRequest(request)).pipe(Effect.flatMap(hashRequest)))
 
 export interface DecisionSnapshot {
-  /** Look up a probability without filesystem or network access. */
-  lookup: (request: PredicateRequest) => Result.Result<number, DecisionError>
+  /** Build a lookup that can run synchronously, without filesystem or network access. */
+  lookup: (request: PredicateRequest) => Decision
 }
 
 /**
@@ -106,13 +100,6 @@ export const loadDecisionSnapshot = (options: CacheSettings): Effect.Effect<Deci
     yield* validateCache(options)
     const read = yield* readSnapshot(options.cacheDir, options.ttlSeconds)
     return {
-      lookup(request: PredicateRequest): Result.Result<number, DecisionError> {
-        const decision = Effect.fromResult(parseRequest(request)).pipe(
-          Effect.flatMap(hashRequest),
-          Effect.flatMap(read),
-        )
-        // oxlint-disable-next-line rules/no-effect-runtime-run -- A prepared snapshot has no asynchronous operations.
-        return Effect.runSync(Effect.result(decision))
-      },
+      lookup: (request: PredicateRequest) => predicateKey(request).pipe(Effect.flatMap(read)),
     }
   })
