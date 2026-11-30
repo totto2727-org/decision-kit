@@ -163,6 +163,31 @@ async test "resolve posts the exact request on opt-in, persists just the cache r
 }
 
 ///|
+async test "large integer cache timestamps retain the same freshness rules" {
+  let cache_dir = @fs.tmpdir(prefix="decision-kit")
+  defer @fs.rmdir(cache_dir, recursive=true)
+  let request = request()
+  let remote = @decision_kit.Remote::new("test-token", transport=(_, _, _) => {
+    (200, success)
+  })
+  let now = 9007199254740992L
+  inspect(
+    @decision_kit.resolve(request, cache_dir~, ttl=60, now~, remote~),
+    content="0.75",
+  )
+  inspect(
+    @decision_kit.read_cached(request, cache_dir~, ttl=60, now=now + 58L),
+    content="0.75",
+  )
+  guard capture(async fn() {
+      @decision_kit.read_cached(request, cache_dir~, ttl=60, now=now + 60L)
+    })
+    is Err(@decision_kit.CacheMiss) else {
+    fail("The stored expiry is exclusive")
+  }
+}
+
+///|
 async test "cache-only validates timestamps, probability, key and the caller TTL" {
   let cache_dir = @fs.tmpdir(prefix="decision-kit")
   defer @fs.rmdir(cache_dir, recursive=true)

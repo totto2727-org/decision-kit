@@ -37,7 +37,6 @@ pub async fn resolve(
   }
   guard remote is Some(remote) else { raise PredicateError::CacheMiss }
   let headers = remote_headers(request, remote, ttl)
-  validate_time(lookup_time + ttl.to_int64())
   let (status, bytes) = (remote.transport)(
     request.endpoint,
     headers,

@@ -1,7 +1,7 @@
 import { Effect, Option, Predicate, Result, Schema } from 'effect'
 import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 
-import { DecisionError, decisionError, JevRelease, JevSystemOneModel, Probability } from './decision-contract.ts'
+import { DecisionError, decisionError, Probability } from './decision-contract.ts'
 import type { Decision, PredicateRequest, RemoteOptions } from './decision-contract.ts'
 import { remoteHeaders } from './decision-route.ts'
 import type { CacheSlot } from './predicate-cache.ts'
@@ -17,16 +17,14 @@ const NoulAnswers = Schema.Record(Schema.String, Noul)
 const SystemOneJevResponse = Schema.Struct({
   answers: NoulAnswers,
   error: Schema.optionalKey(Schema.Null),
-  model: JevSystemOneModel,
 })
 const WorkersJevResponse = Schema.Struct({
   result: Schema.Struct({
-    result: Schema.Struct({ answers: NoulAnswers, model: JevRelease }),
+    result: Schema.Struct({ answers: NoulAnswers }),
     state: Schema.Literal('Completed'),
   }),
   success: Schema.Literal(true),
 })
-const isJevRelease = Schema.is(JevRelease)
 // oxlint-disable-next-line rules/prefer-non-unknown-decode -- Gateway JSON has not crossed its schema boundary yet.
 const decodeOpenAI = Schema.decodeUnknownEffect(OpenAIResponse)
 // oxlint-disable-next-line rules/prefer-non-unknown-decode -- Gateway JSON has not crossed its schema boundary yet.
@@ -53,10 +51,7 @@ const normalizeJev = (request: Extract<PredicateRequest, { provider: 'jev' }>, p
       const response = yield* decodeWorkersJev(payload).pipe(Effect.mapError(invalidResponse))
       return yield* normalizeNoul(request.name, response.result.result.answers)
     }
-    const { answers, model } = yield* decodeSystemOneJev(payload).pipe(Effect.mapError(invalidResponse))
-    if (model !== request.model && (isJevRelease(request.model) || !isJevRelease(model))) {
-      return yield* Effect.fail(invalidResponse())
-    }
+    const { answers } = yield* decodeSystemOneJev(payload).pipe(Effect.mapError(invalidResponse))
     return yield* normalizeNoul(request.name, answers)
   })
 

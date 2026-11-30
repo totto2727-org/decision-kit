@@ -176,7 +176,16 @@ describe('predicate decisions', () => {
     })
     writeFileSync(path, JSON.stringify({ ...valid, createdAt: now - 59, expiresAt: now + 1 }))
     expect(lookupSync(client, request)).toStrictEqual(Result.succeed(0))
-    const stale = [{ createdAt: now + 1 }, { createdAt: now - 60 }, { expiresAt: now }]
+    const distantEpoch = 2 ** 53
+    writeFileSync(path, JSON.stringify({ ...valid, expiresAt: distantEpoch }))
+    expect(lookupSync(client, request)).toStrictEqual(Result.succeed(0))
+    const stale = [
+      { createdAt: now + 1 },
+      { createdAt: now - 60 },
+      { expiresAt: now },
+      { createdAt: distantEpoch, expiresAt: distantEpoch + 60 },
+      { createdAt: -distantEpoch },
+    ]
     stale.forEach((fields) => {
       writeFileSync(path, JSON.stringify({ ...valid, ...fields }))
       assertFailure(lookupSync(client, request), 'cache-miss')
@@ -262,16 +271,20 @@ describe('predicate decisions', () => {
     onTestFinished,
   }) => {
     const cacheDir = useCache(onTestFinished)
+    const candidate = { ...jevRequest, model: 'typesafe/custom-jev' }
     const transport = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(Response.json(jevResponse))
+      .mockResolvedValueOnce(
+        Response.json({ ...jevResponse, result: { ...jevCompleted, result: { answers: { urgent: jevAnswer } } } }),
+      )
       .mockResolvedValueOnce(Response.json(answerBody))
     const client = remoteClient(cacheDir, transport)
-    const jevKey = predicateKey(jevRequest)
+    const jevKey = predicateKey(candidate)
     expect(jevKey).not.toBe(key)
-    expect(jevKey).not.toBe(predicateKey({ ...jevRequest, gatewayId: 'another' }))
-    await expect(resolve(client, jevRequest)).resolves.toBe(0.25)
-    await expect(resolve(client, jevRequest)).resolves.toBe(0.25)
+    expect(jevKey).not.toBe(predicateKey(jevRequest))
+    expect(jevKey).not.toBe(predicateKey({ ...candidate, gatewayId: 'another' }))
+    await expect(resolve(client, candidate)).resolves.toBe(0.25)
+    await expect(resolve(client, candidate)).resolves.toBe(0.25)
     expect(transport).toHaveBeenCalledOnce()
     const [[url, init] = []] = transport.mock.calls
     expect(url).toHaveProperty('href', jevRequest.endpoint)
@@ -287,10 +300,10 @@ describe('predicate decisions', () => {
     })
     expect(requestBody(init)).toStrictEqual({
       input: { questions: { urgent: { instructions: request.instructions, type: 'noul' } }, state: request.input },
-      model: jevRequest.model,
+      model: candidate.model,
     })
     assertFailure(lookupSync(client, request), 'cache-miss')
-    assertFailure(lookupSync(client, { ...jevRequest, gatewayId: 'another' }), 'cache-miss')
+    assertFailure(lookupSync(client, { ...candidate, gatewayId: 'another' }), 'cache-miss')
     await expect(resolve(client, request)).resolves.toBe(0.75)
     expect(readdirSync(cacheDir).toSorted()).toStrictEqual([`${jevKey}.json`, filename].toSorted())
   })
@@ -433,7 +446,7 @@ describe('predicate decisions', () => {
     const pinned = {
       ...systemOneRequest,
       endpoint: proxyEndpoint,
-      model: 'jev-1.13.0',
+      model: 'deployed-jev',
     } as const satisfies PredicateRequest
     const transport = vi
       .fn<typeof globalThis.fetch>()
@@ -525,15 +538,12 @@ describe('predicate decisions', () => {
     expect(transport).not.toHaveBeenCalled()
   })
 
-  test('rejects cross-protocol and mismatched System One responses', async ({ onTestFinished }) => {
+  test('rejects cross-protocol and failed System One responses', async ({ onTestFinished }) => {
     const cacheDir = useCache(onTestFinished)
-    const release = { ...systemOneRequest, model: 'jev-1.14.0' } as const satisfies PredicateRequest
     const samples = [
       { candidate: systemOneRequest, payload: jevResponse },
       { candidate: systemOneRequest, payload: answerBody },
       { candidate: systemOneRequest, payload: { ...jevCompleted.result, error: { message: 'not a decision' } } },
-      { candidate: systemOneRequest, payload: { ...jevCompleted.result, model: 'jev-preview' } },
-      { candidate: release, payload: jevCompleted.result },
       { candidate: request, payload: jevCompleted.result },
       { candidate: jevRequest, payload: jevCompleted.result },
     ]
@@ -585,7 +595,6 @@ describe('predicate decisions', () => {
       { ...answerBody, answers: [{ ...answer, probability: '0.75' }] },
     ]
     const jevResults = [
-      { ...jevCompleted.result, model: 'gpt-6-luna' },
       { ...jevCompleted.result, answers: {} },
       { ...jevCompleted.result, answers: { wrong: jevAnswer } },
       { ...jevCompleted.result, answers: { urgent: jevAnswer, wrong: jevAnswer } },

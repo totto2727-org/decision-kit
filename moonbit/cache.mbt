@@ -1,7 +1,4 @@
 ///|
-let max_epoch : Int64 = 9007199254740991L
-
-///|
 fn epoch_seconds() -> Int64 {
   (@env.now() / 1000UL).reinterpret_as_int64()
 }
@@ -12,20 +9,8 @@ fn validate_ttl(ttl : Int32) -> Unit raise PredicateError {
 }
 
 ///|
-fn validate_time(now : Int64) -> Unit raise PredicateError {
-  guard now >= -max_epoch && now <= max_epoch else { raise InvalidTime }
-}
-
-///|
-fn decode_epoch(value : Double) -> Int64 raise PredicateError {
-  guard value.is_finite() &&
-    value >= -max_epoch.to_double() &&
-    value <= max_epoch.to_double() else {
-    raise InvalidCache
-  }
-  let integer = value.to_int64()
-  guard integer.to_double() == value else { raise InvalidCache }
-  integer
+fn is_integer(value : Double) -> Bool {
+  value.is_finite() && value.trunc() == value
 }
 
 ///|
@@ -46,13 +31,14 @@ fn cached_probability(
     key == request.key() &&
     fields.get("createdAt") is Some(Number(created, ..)) &&
     fields.get("expiresAt") is Some(Number(expires, ..)) &&
+    is_integer(created) &&
+    is_integer(expires) &&
     fields.get("probability") is Some(Number(probability, ..)) &&
     valid_probability(probability) else {
     raise InvalidCache
   }
-  let created = decode_epoch(created)
-  let expires = decode_epoch(expires)
-  guard now >= created && now < expires && now - created < ttl.to_int64() else {
+  let now = now.to_double()
+  guard now >= created && now < expires && now - created < ttl.to_double() else {
     raise CacheMiss
   }
   probability
@@ -73,7 +59,6 @@ pub async fn read_cached(
   now~ : Int64 = epoch_seconds(),
 ) -> Double {
   validate_ttl(ttl)
-  validate_time(now)
   guard cache_dir != "" && !cache_dir.contains_code_unit(0) else {
     raise PredicateError::CacheReadFailed
   }
@@ -104,14 +89,14 @@ async fn write_cache(
   now~ : Int64,
   probability~ : Double,
 ) -> Unit {
-  let expires = now + ttl.to_int64()
-  validate_time(expires)
+  let created = now.to_double()
+  let expires = created + ttl.to_double()
   let key = request.key()
   let record : Json = {
     "version": 1,
     "key": Json::string(key),
-    "createdAt": Json::number(now.to_double()),
-    "expiresAt": Json::number(expires.to_double()),
+    "createdAt": Json::number(created),
+    "expiresAt": Json::number(expires),
     "probability": Json::number(probability),
   }
   guard @env.rand(16) is Some(entropy) else {

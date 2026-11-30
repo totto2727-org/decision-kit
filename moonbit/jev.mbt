@@ -1,14 +1,4 @@
 ///|
-fn jev_alias(model : String) -> Bool {
-  model == "jev-latest" || model == "jev-preview"
-}
-
-///|
-fn jev_release(model : String) -> Bool {
-  model =~ re"^jev-[0-9]+[.][0-9]+[.][0-9]+$"
-}
-
-///|
 fn jev_input(request : PredicateRequest) -> Map[String, Json] {
   let questions : Map[String, Json] = Map([])
   questions[request.name] = {
@@ -42,9 +32,7 @@ fn jev_workers_probability(
     envelope.get("success") is Some(True) &&
     envelope.get("result") is Some(Object(job)) &&
     job.get("state") is Some(String("Completed")) &&
-    job.get("result") is Some(Object(result)) &&
-    result.get("model") is Some(String(model)) &&
-    jev_release(model) else {
+    job.get("result") is Some(Object(result)) else {
     raise InvalidResponse
   }
   jev_answer(request, result)
@@ -56,9 +44,7 @@ fn jev_systemone_probability(
   json : Json,
 ) -> Double raise PredicateError {
   guard json is Object(result) &&
-    (result.get("error") is None || result.get("error") is Some(Null)) &&
-    result.get("model") is Some(String(model)) &&
-    (model == request.model || (jev_alias(request.model) && jev_release(model))) else {
+    (result.get("error") is None || result.get("error") is Some(Null)) else {
     raise InvalidResponse
   }
   jev_answer(request, result)

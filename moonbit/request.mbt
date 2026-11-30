@@ -6,10 +6,8 @@ pub(all) suberror PredicateError {
   EmptyScope
   InvalidEndpoint
   InvalidGatewayId
-  InvalidModel
   InvalidToken
   InvalidTtl
-  InvalidTime
   CacheMiss
   InvalidCache
   CacheReadFailed
@@ -94,17 +92,9 @@ pub fn PredicateRequest::jev(
   let (protocol, model) = match gateway_id {
     Some(id) => {
       guard id =~ re"^[A-Za-z0-9_\-]+$" else { raise InvalidGatewayId }
-      let selected = model.unwrap_or("typesafe/jev")
-      guard selected == "typesafe/jev" else { raise InvalidModel }
-      (JevWorkers(id), selected)
+      (JevWorkers(id), model.unwrap_or("typesafe/jev"))
     }
-    None => {
-      let selected = model.unwrap_or("jev-latest")
-      guard jev_alias(selected) || jev_release(selected) else {
-        raise InvalidModel
-      }
-      (JevSystemOne, selected)
-    }
+    None => (JevSystemOne, model.unwrap_or("jev-latest"))
   }
   predicate_request(
     protocol~,

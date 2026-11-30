@@ -20,17 +20,13 @@ const OpenAIRequest = Schema.Struct({
 const WorkersJevRequest = Schema.Struct({
   ...PredicateFields,
   gatewayId: GatewayId,
-  model: Schema.Literal('typesafe/jev'),
+  model: Utf8String,
   provider: Schema.Literal('jev'),
 })
-export const JevRelease = Schema.TemplateLiteral(['jev-', Schema.String]).check(
-  Schema.isPattern(/^jev-\d+\.\d+\.\d+(?![\s\S])/u),
-)
-export const JevSystemOneModel = Schema.Union([JevRelease, Schema.Literals(['jev-latest', 'jev-preview'])])
 const SystemOneJevRequest = Schema.Struct({
   ...PredicateFields,
   gatewayId: Schema.optionalKey(Schema.Never),
-  model: JevSystemOneModel,
+  model: Utf8String,
   provider: Schema.Literal('jev'),
 })
 const PredicateRequestSchema = Schema.Union([OpenAIRequest, WorkersJevRequest, SystemOneJevRequest])

@@ -46,6 +46,7 @@ async test "System One sends a top-level state and Noul to both official and pin
   defer @fs.rmdir(cache_dir, recursive=true)
   for url in [systemone_endpoint, pinned_proxy] {
     let pin = if url == systemone_endpoint { None } else { Some(url) }
+    let model = if pin is None { "jev-latest" } else { "deployed-jev" }
     let remote = @decision_kit.Remote::new("typesafe-token", endpoint?=pin, transport=fn(
       actual,
       headers,
@@ -57,7 +58,7 @@ async test "System One sends a top-level state and Noul to both official and pin
         "content-type": "application/json",
       })
       let expected : Json = {
-        "model": "jev-latest",
+        "model": Json::string(model),
         "state": "🌙\n東京:test",
         "questions": {
           "accurate": {
@@ -69,7 +70,7 @@ async test "System One sends a top-level state and Noul to both official and pin
       assert_true(body == expected)
       (200, systemone_success)
     })
-    let request = systemone_request(endpoint=url)
+    let request = systemone_request(endpoint=url, model~)
     inspect(
       @decision_kit.resolve(request, cache_dir~, ttl=60, now=1000, remote~),
       content="0.625",
@@ -81,7 +82,7 @@ async test "System One sends a top-level state and Noul to both official and pin
 async test "Workers AI keeps its envelope and Gateway header on a pinned proxy" {
   let cache_dir = @fs.tmpdir(prefix="decision-kit")
   defer @fs.rmdir(cache_dir, recursive=true)
-  let request = jev_request(endpoint=pinned_proxy)
+  let request = jev_request(endpoint=pinned_proxy, model="typesafe/custom-jev")
   let remote = @decision_kit.Remote::new(
     "workers-token",
     endpoint=pinned_proxy,
@@ -93,7 +94,7 @@ async test "Workers AI keeps its envelope and Gateway header on a pinned proxy" 
         "content-type": "application/json",
       })
       let expected : Json = {
-        "model": "typesafe/jev",
+        "model": "typesafe/custom-jev",
         "input": {
           "state": "🌙\n東京:test",
           "questions": {
@@ -105,7 +106,9 @@ async test "Workers AI keeps its envelope and Gateway header on a pinned proxy" 
         },
       }
       assert_true(body == expected)
-      (200, workers_success)
+      (
+        200, b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"result\":{\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":0.625}}}}}",
+      )
     },
   )
   inspect(
@@ -163,7 +166,7 @@ async test "pinned provider-native Gateway uses one or two credentials independe
 }
 
 ///|
-async test "responses cannot cross wire protocols or replace an explicitly requested Jev release" {
+async test "responses cannot cross wire protocols or report a provider error" {
   let cache_dir = @fs.tmpdir(prefix="decision-kit")
   defer @fs.rmdir(cache_dir, recursive=true)
   let invalid = [
@@ -173,7 +176,6 @@ async test "responses cannot cross wire protocols or replace an explicitly reque
       systemone_request(),
       b"{\"error\":\"failed\",\"model\":\"jev-latest\",\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":0.625}}}",
     ),
-    (systemone_request(model="jev-1.13.0"), systemone_success),
     (jev_request(), systemone_success),
     (request(), systemone_success),
   ]
@@ -186,14 +188,8 @@ async test "responses cannot cross wire protocols or replace an explicitly reque
         @decision_kit.resolve(request, cache_dir~, ttl=60, now=1000, remote~)
       })
       is Err(@decision_kit.InvalidResponse) else {
-      fail("Expected the selected protocol and model to reject the response")
+      fail("Expected the selected protocol to reject the response")
     }
   }
   @assertions.assert_eq(@fs.readdir(cache_dir, include_hidden=true), [])
-  for model in ["typesafe/jev", "other", "jev-1.14"] {
-    let invalid_model = Ok(systemone_request(model~)) catch { err => Err(err) }
-    guard invalid_model is Err(@decision_kit.InvalidModel) else {
-      fail("Expected invalid System One model: \{model}")
-    }
-  }
 }

@@ -33,7 +33,7 @@ The file name is `<digest>.json`.
 The JSON fields are `version`, `key`, `createdAt`, `expiresAt`, and `probability`.
 `version` is `1`.
 `key` is the expected digest.
-The timestamps use integer Unix seconds in the JavaScript safe integer range.
+The timestamps use integer Unix seconds.
 `probability` is a finite number from `0` to `1`.
 
 The requested time to live is an integer from `60` to `2592000` seconds.

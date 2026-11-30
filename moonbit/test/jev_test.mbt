@@ -5,6 +5,7 @@ let jev_endpoint = "https://api.cloudflare.com/client/v4/accounts/example/ai/run
 fn jev_request(
   endpoint~ : String = jev_endpoint,
   gateway_id~ : String = "team",
+  model? : String,
 ) -> @decision_kit.PredicateRequest raise {
   @decision_kit.PredicateRequest::jev(
     endpoint~,
@@ -13,6 +14,7 @@ fn jev_request(
     instructions="Does the test title describe its assertion?",
     input="🌙\n東京:test",
     gateway_id~,
+    model?,
   )
 }
 
@@ -146,7 +148,6 @@ async test "Jev rejects credential destinations, incomplete jobs and invalid ans
       b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"result\":{\"model\":\"jev-1.13.0\",\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":0},\"extra\":{}}}}}",
       b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"result\":{\"model\":\"jev-1.13.0\",\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":1.01}}}}}",
       b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"result\":{\"model\":\"jev-1.13.0\",\"answers\":{\"accurate\":{\"type\":\"score\",\"noul\":0}}}}}",
-      b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"result\":{\"model\":\"typesafe/jev\",\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":0}}}}}",
     ] {
     let remote = @decision_kit.Remote::new("test-token", transport=(_, _, _) => {
       (200, body)

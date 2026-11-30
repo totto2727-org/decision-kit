@@ -18,9 +18,10 @@ const PrivateDirectory = 0o700
 const PrivateFile = 0o600
 const CacheVersion = 1
 const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / MillisPerSecond)))
+const EpochSeconds = Schema.Number.check(Schema.makeFilter(Number.isInteger, { expected: 'an integer' }))
 const CacheRecord = Schema.Struct({
-  createdAt: Schema.Int,
-  expiresAt: Schema.Int,
+  createdAt: EpochSeconds,
+  expiresAt: EpochSeconds,
   key: Schema.String,
   probability: Probability,
   version: Schema.Literal(CacheVersion),
