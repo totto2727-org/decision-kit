@@ -14,4 +14,6 @@ With both modules available to Moon, run this command from `moonbit/examples/mbt
 moon run --target native lint.mbtx
 ```
 
-An unavailable judgment exits with status `2`, a finding exits with `1`, and no findings exits with `0`.
+The engine prints diagnostics for `sample_test.mbt`.
+The script exits with `1` for a lint error or `0` if linting passes.
+An unavailable judgment or another execution error exits with `2`.

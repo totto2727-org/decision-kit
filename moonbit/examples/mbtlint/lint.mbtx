@@ -24,33 +24,30 @@ fn review_test_title(probability : Double) -> @mbtlint.Rule {
 
 ///|
 async fn main {
-  let path = "sample_test.mbt"
-  let source = @fs.read_file_to_string(path)
-  let request = @decision.PredicateRequest::new(
-    endpoint="https://api.openai.com/v1/decisions",
-    scope="local-demo",
-    model="gpt-6-luna",
-    name="accurate",
-    instructions="Does the test title describe its assertion?",
-    input=source,
-  )
-  let probability = @decision.read_cached(
-    request,
-    cache_dir="tmp/cache",
-    ttl=3600,
-  ) catch {
+  try {
+    let path = "sample_test.mbt"
+    let source = @fs.read_file_to_string(path)
+    let request = @decision.PredicateRequest::new(
+      endpoint="https://api.openai.com/v1/decisions",
+      scope="local-demo",
+      model="gpt-6-luna",
+      name="accurate",
+      instructions="Does the test title describe its assertion?",
+      input=source,
+    )
+    let probability = @decision.read_cached(
+      request,
+      cache_dir="tmp/cache",
+      ttl=3600,
+    )
+    let config = @mbtlint.Config().with_rule(review_test_title(probability))
+    let app = @mbtlint.engine(config)
+    app.run(argv=Some([path]))
+  } catch {
+    @mbtlint.LintFailed(_) => @env.exit(1)
     err => {
       @debug.debug(err)
       @env.exit(2)
-      return
     }
-  }
-  let config = @mbtlint.Config().with_rule(review_test_title(probability))
-  let diagnostics = config.lint(path~, source~)
-  for diagnostic in diagnostics {
-    println(diagnostic)
-  }
-  if !diagnostics.is_empty() {
-    @env.exit(1)
   }
 }
