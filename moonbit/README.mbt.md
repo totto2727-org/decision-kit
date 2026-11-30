@@ -85,7 +85,7 @@ let probability = @decision_kit.resolve(request, cache_dir~, ttl=3600, remote~)
 For Jev System One, use `PredicateRequest::jev` without `gateway_id`.
 The model defaults to `jev-latest`.
 For Jev through Workers AI, supply `gateway_id`.
-This route uses `typesafe/jev`.
+The model defaults to `typesafe/jev`.
 See [remote requests](https://github.com/totto2727-org/decision-kit/blob/main/docs/remote.md) for URLs, credentials, and `remote_cache`.
 
 ## Development

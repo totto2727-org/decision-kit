@@ -82,8 +82,8 @@ const probability = await Effect.runPromise(remote.resolve(request))
 ```
 
 For Jev, set `provider: 'jev'` in the request.
-Use `model: 'typesafe/jev'` and set `gatewayId` for Workers AI.
-Use `model: 'jev-latest'`, `'jev-preview'`, or a Jev version for System One without `gatewayId`.
+Set `gatewayId` for Workers AI and omit it for System One.
+Set `model` to a name that your endpoint accepts, such as `'typesafe/jev'` for Workers AI or `'jev-latest'` for System One.
 See [remote requests](https://github.com/totto2727-org/decision-kit/blob/main/docs/remote.md) for URLs, credentials, and `remoteCache`.
 
 ### Synchronous Oxlint hosts

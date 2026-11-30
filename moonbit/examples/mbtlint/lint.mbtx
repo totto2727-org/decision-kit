@@ -10,7 +10,20 @@ import {
 ---
 
 ///|
-async fn check_test_title(cache_dir : String) -> Bool {
+fn review_test_title(probability : Double) -> @mbtlint.Rule {
+  @mbtlint.Rule("review/test-title", ctx => {
+    @mbtlint.Listener(on_decl=decl => {
+      if probability < 0.1 && decl is TopTest(name=Some((_, name_loc)), ..) {
+        (ctx.report)(
+          name_loc, "Review whether the test title describes the assertion.",
+        )
+      }
+    })
+  })
+}
+
+///|
+async fn main {
   let path = "sample_test.mbt"
   let source = @fs.read_file_to_string(path)
   let request = @decision.PredicateRequest::new(
@@ -21,37 +34,23 @@ async fn check_test_title(cache_dir : String) -> Bool {
     instructions="Does the test title describe its assertion?",
     input=source,
   )
-  let probability = @decision.read_cached(request, cache_dir~, ttl=3600)
-  let rule = @mbtlint.Rule("review/test-title", ctx => {
-    @mbtlint.Listener(on_decl=decl => {
-      if probability < 0.1 && decl is TopTest(name=Some((_, name_loc)), ..) {
-        (ctx.report)(
-          name_loc, "Review whether the test title describes the assertion.",
-        )
-      }
-    })
-  })
-  let diagnostics = @mbtlint.Config().with_rule(rule).lint(path~, source~)
-  for d in diagnostics {
-    println(d)
-  }
-  diagnostics.is_empty()
-}
-
-///|
-async fn main {
-  guard @env.args()[1:] is [cache_dir] else {
-    println("Expected a private cache directory.")
-    @env.exit(2)
-    return
-  }
-  try check_test_title(cache_dir) catch {
+  let probability = @decision.read_cached(
+    request,
+    cache_dir="tmp/cache",
+    ttl=3600,
+  ) catch {
     err => {
       @debug.debug(err)
       @env.exit(2)
+      return
     }
-  } noraise {
-    false => @env.exit(1)
-    true => ()
+  }
+  let config = @mbtlint.Config().with_rule(review_test_title(probability))
+  let diagnostics = config.lint(path~, source~)
+  for diagnostic in diagnostics {
+    println(diagnostic)
+  }
+  if !diagnostics.is_empty() {
+    @env.exit(1)
   }
 }

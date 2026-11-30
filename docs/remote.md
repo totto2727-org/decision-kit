@@ -17,8 +17,10 @@ Decision Kit does not add a path to the URL.
 | [Jev System One](https://docs.typesafe.ai/go/api.md)                                               | `https://api.typesafe.ai/v1/systemone`                                  | `Authorization`                                  |
 | Jev through Cloudflare Workers AI                                                                  | `https://api.cloudflare.com/client/v4/accounts/ACCOUNT/ai/run`          | `Authorization` and `cf-aig-gateway-id`          |
 
-For Workers AI, set the model to `typesafe/jev` and provide a Gateway ID.
+For Workers AI, provide a Gateway ID.
 For System One, omit the Gateway ID.
+Decision Kit sends the model name as supplied.
+Use a name that your endpoint accepts.
 System One uses `state` and `questions` at the top level of the request and returns `answers`.
 Workers AI puts the request and result in its own format.
 
