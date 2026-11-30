@@ -1,11 +1,9 @@
 import { describe, expect, test } from 'vite-plus/test'
 
-// oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedJevVector from '../../moonbit/fixtures/jev-predicate-v1.json' with { type: 'json' }
-// oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedSystemOneVector from '../../moonbit/fixtures/jev-systemone-v1.json' with { type: 'json' }
-// oxlint-disable-next-line import/no-relative-parent-imports -- Both bindings consume this shared protocol fixture.
-import sharedVector from '../../moonbit/fixtures/predicate-v1.json' with { type: 'json' }
+import sharedJevVector from '#fixtures/jev-predicate-v1.json' with { type: 'json' }
+import sharedSystemOneVector from '#fixtures/jev-systemone-v1.json' with { type: 'json' }
+import sharedVector from '#fixtures/predicate-v1.json' with { type: 'json' }
+
 import { predicateKey } from './decision-kit.ts'
 
 describe('shared v1 cache keys', () => {

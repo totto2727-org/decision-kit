@@ -37,6 +37,7 @@ export default defineConfig({
     outDir: 'typescript/dist',
     platform: 'node',
   },
+  resolve: { tsconfigPaths: true },
   run: {
     tasks: {
       build: { command: '', dependsOn: ['typescript:build', 'moonbit:build'] },

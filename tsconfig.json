@@ -4,6 +4,9 @@
     "target": "ESNext",
     "module": "NodeNext",
     "noEmit": true,
+    "paths": {
+      "#fixtures/*": ["./moonbit/fixtures/*"]
+    },
     "types": ["node"]
   },
   "include": ["*.ts", "moonbit/*.ts", "typescript/**/*.ts"]
