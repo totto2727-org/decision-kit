@@ -47,10 +47,8 @@ async test "a separate Gateway token is rejected on every other authority" {
     transport~,
   )
   guard capture(async fn() {
-      @decision_kit.resolve(
-        request=systemone_request(),
-        cache_dir~,
-        ttl=60,
+      @decision_kit.read(
+        request=systemone_request(cache_dir~),
         now=1000,
         remote~,
       )
@@ -124,13 +122,20 @@ async test "unknown endpoints require a pin and a pin overrides standard endpoin
       @decision_kit.Remote::new(token="token", transport~),
     ),
   ]
+  let unpinned = @decision_kit.Remote::new(token="token", transport~)
+  for
+    url in [
+      "https://gateway.ai.cloudflare.com/v1//team/openai/decisions", "https://gateway.ai.cloudflare.com/v1/account//openai/decisions",
+      "https://gateway.ai.cloudflare.com/v1/account/extra/team/openai/decisions",
+      "https://gateway.ai.cloudflare.com/v1/account/team/openai/decisions/extra",
+    ] {
+    pins.push((url, unpinned))
+  }
   for pair in pins {
     let (url, remote) = pair
     guard capture(async fn() {
-        @decision_kit.resolve(
-          request=request(endpoint=url),
-          cache_dir~,
-          ttl=60,
+        @decision_kit.read(
+          request=request(cache_dir~, endpoint=url),
           now=1000,
           remote~,
         )
@@ -147,7 +152,7 @@ async test "OpenAI pin preserves the full proxy path and caching controls only r
   let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
   defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let pin = "https://Decision.proxy.test:8443/placeholder/../custom%20predicates/v2/?region=test#local"
-  let request = request(endpoint=pin)
+  let request = request(cache_dir~, endpoint=pin)
   let key = request.key()
   let calls = @ref.Ref(0)
   let policies : Array[@decision_kit.RemoteCache?] = [
@@ -178,14 +183,8 @@ async test "OpenAI pin preserves the full proxy path and caching controls only r
       },
     )
     let now = 1000L + index.to_int64() * 60L
-    inspect(
-      @decision_kit.resolve(request~, cache_dir~, ttl=60, now~, remote~),
-      content="0.75",
-    )
-    inspect(
-      @decision_kit.read_cached(request~, cache_dir~, ttl=60, now~),
-      content="0.75",
-    )
+    inspect(@decision_kit.read(request~, now~, remote~), content="0.75")
+    inspect(@decision_kit.read(request~, now~), content="0.75")
     @assertions.assert_eq(
       @fs.readdir(cache_dir.to_string(), include_hidden=true),
       ["\{key}.json"],
@@ -218,10 +217,8 @@ async test "standard OpenAI routes keep their authentication when cache headers 
       },
     )
     inspect(
-      @decision_kit.resolve(
-        request=request(endpoint=url),
-        cache_dir~,
-        ttl=60,
+      @decision_kit.read(
+        request=request(cache_dir~, endpoint=url),
         now=1000,
         remote~,
       ),

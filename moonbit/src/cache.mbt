@@ -46,11 +46,11 @@ fn parse_json(bytes : Bytes) -> Json raise {
 
 ///|
 /// Return an unexpired cached probability without making a network request.
-pub async fn read_cached(
+async fn read_local_cache(
   request~ : PredicateRequest,
   cache_dir~ : @path.Path,
   ttl~ : Int32,
-  now~ : Int64 = epoch_seconds(),
+  now~ : Int64,
 ) -> Double {
   let directory = cache_dir.to_string()
   guard directory != "" && !directory.contains_code_unit(0) else {

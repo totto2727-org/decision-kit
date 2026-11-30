@@ -30,6 +30,7 @@ async fn main {
     endpoint="https://api.openai.com/v1/decisions",
     scope="local-demo",
     model="gpt-6-luna",
+    cache_dir=@path.Path("tmp/cache"),
   )
   let predicate : @decision.Predicate = {
     name: "accurate",
@@ -37,14 +38,10 @@ async fn main {
   }
   let input = @fs.read_file_to_string(path)
   let request = @decision.PredicateRequest::new(connection~, predicate~, input~)
-  let probability = @decision.read_cached(
-    request~,
-    cache_dir=@path.Path("tmp/cache"),
-    ttl=3600,
-  )
+  let probability = @decision.read(request~)
   let config = @mbtlint.Config().with_rule(
     review_test_title(input, probability),
   )
-  let app = @mbtlint.engine(config~, discover=async fn() { [path] })
+  let app = @mbtlint.engine(config~, discover=fn() { [path] })
   app.run()
 }

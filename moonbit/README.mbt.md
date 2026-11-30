@@ -13,6 +13,7 @@ let connection = @decision_kit.Connection::openai(
   endpoint="https://api.openai.com/v1/decisions",
   scope="team-a",
   model="gpt-6-luna",
+  cache_dir=@path.Path("tmp/decision-cache"),
 )
 
 ///|
@@ -28,15 +29,11 @@ let input = "Test title: returns zero. Assertion: result == 0."
 let request = @decision_kit.PredicateRequest::new(connection~, predicate~, input~)
 
 ///|
-let cache_dir = @path.Path("tmp/decision-cache")
-
-///|
-let probability = @decision_kit.read_cached(request~, cache_dir~, ttl=3600)
+let probability = @decision_kit.read(request~)
 ```
 
 `probability` is a number from `0` to `1`.
-For a missing, expired, or future-dated entry, `read_cached` raises `CacheMiss`.
-`read_cached` does not contact a provider.
+For a missing, expired, or future-dated entry, `read` raises `CacheMiss` when no remote is supplied.
 Reuse `connection` and `predicate` when you evaluate another input.
 To change the provider or the predicate, replace only that part of the request.
 
@@ -78,19 +75,19 @@ import {
 | `PredicateRequest::new(connection~, predicate~, input~)` | The three parts of one request.                                                               |
 | `request.key()`                                          | The [local cache key](https://github.com/totto2727-org/decision-kit/blob/main/docs/cache.md). |
 | `request.body()`                                         | The request body in the selected provider's format.                                           |
-| `read_cached(request~, cache_dir~, ttl~)`                | A probability from the local cache.                                                           |
-| `resolve(request~, cache_dir~, ttl~, remote?)`           | A probability from the cache or the configured remote client.                                 |
+| `read(request~, remote?)`                                | A probability from the cache or the configured remote client.                                 |
 
-`read_cached` raises `InvalidCache` for a malformed record and `CacheReadFailed` for other filesystem read failures.
-`ttl` is an `Int32` number of seconds that limits the age of a cache hit.
+`read` raises `InvalidCache` for a malformed record and `CacheReadFailed` for other filesystem read failures.
+Set `cache_dir` on the connection.
+The optional `ttl` on the connection limits the age of a cache hit in seconds and defaults to `3600`.
 A nonpositive `ttl` cannot yield a cache hit.
 Set `now=` to an integer Unix timestamp to use a fixed clock in a test.
 
 ### Remote resolution
 
-`resolve` does not contact a provider without `remote`.
+`read` does not contact a provider without `remote`.
 On `CacheMiss`, a remote client sends the full input to the selected URL.
-Use `request` and `cache_dir` from [Usage](#usage).
+Use `request` from [Usage](#usage).
 Set `token` to a secret for that URL.
 
 ```moonbit nocheck
@@ -98,7 +95,7 @@ Set `token` to a secret for that URL.
 let remote = @decision_kit.Remote::new(token~)
 
 ///|
-let probability = @decision_kit.resolve(request~, cache_dir~, ttl=3600, remote~)
+let probability = @decision_kit.read(request~, remote~)
 ```
 
 For Jev System One, use `Connection::jev` without `gateway_id`.

@@ -10,4 +10,5 @@ import {
   "moonbitlang/core/path",
   "moonbitlang/x/crypto",
   "moonbitstack/moonurl",
+  "totto2727/decision-kit/internal/endpoint_route",
 }

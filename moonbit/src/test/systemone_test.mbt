@@ -11,8 +11,12 @@ let workers_success = b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"
 fn systemone_request(
   endpoint~ : String = systemone_endpoint,
   model? : String,
+  cache_dir~ : @path.Path = @path.Path("tmp"),
+  ttl~ : Int32 = 60,
 ) -> @decision_kit.PredicateRequest raise {
   let connection = @decision_kit.Connection::jev(
+    cache_dir~,
+    ttl~,
     endpoint~,
     scope="local-demo",
     model?,
@@ -31,6 +35,7 @@ async test "direct System One uses the independently calculated shared Unicode c
     fail("Invalid shared System One fixture")
   }
   let connection = @decision_kit.Connection::jev(
+    cache_dir=@path.Path("tmp"),
     endpoint=field(vector, "endpoint"),
     scope=field(vector, "scope"),
     model=field(vector, "model"),
@@ -74,11 +79,8 @@ async test "System One sends a top-level state and Noul to both official and pin
         (200, systemone_success)
       },
     )
-    let request = systemone_request(endpoint=url, model~)
-    inspect(
-      @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~),
-      content="0.625",
-    )
+    let request = systemone_request(cache_dir~, endpoint=url, model~)
+    inspect(@decision_kit.read(request~, now=1000, remote~), content="0.625")
   }
 }
 
@@ -86,7 +88,11 @@ async test "System One sends a top-level state and Noul to both official and pin
 async test "Workers AI keeps its envelope and Gateway header on a pinned proxy" {
   let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
   defer @fs.rmdir(cache_dir.to_string(), recursive=true)
-  let request = jev_request(endpoint=pinned_proxy, model="typesafe/custom-jev")
+  let request = jev_request(
+    cache_dir~,
+    endpoint=pinned_proxy,
+    model="typesafe/custom-jev",
+  )
   let remote = @decision_kit.Remote::new(
     token="workers-token",
     endpoint=pinned_proxy,
@@ -115,10 +121,7 @@ async test "Workers AI keeps its envelope and Gateway header on a pinned proxy" 
       )
     },
   )
-  inspect(
-    @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~),
-    content="0.625",
-  )
+  inspect(@decision_kit.read(request~, now=1000, remote~), content="0.625")
 }
 
 ///|
@@ -126,7 +129,7 @@ async test "pinned provider-native Gateway uses one or two credentials independe
   let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
   defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let url = "https://gateway.ai.cloudflare.com/v1/example/team/typesafe/systemone"
-  let request = systemone_request(endpoint=url)
+  let request = systemone_request(cache_dir~, endpoint=url)
   let modes : Array[(String?, @decision_kit.RemoteCache?)] = [
     (None, None),
     (Some("gateway-token"), Some(@decision_kit.RemoteCache::None)),
@@ -159,10 +162,7 @@ async test "pinned provider-native Gateway uses one or two credentials independe
       },
     )
     let now = 1000L + 60L * i.to_int64()
-    inspect(
-      @decision_kit.resolve(request~, cache_dir~, ttl=60, now~, remote~),
-      content="0.625",
-    )
+    inspect(@decision_kit.read(request~, now~, remote~), content="0.625")
   }
   @assertions.assert_eq(
     @fs.readdir(cache_dir.to_string(), include_hidden=true),
@@ -175,14 +175,14 @@ async test "responses cannot cross wire protocols or report a provider error" {
   let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
   defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let invalid = [
-    (systemone_request(), workers_success),
-    (systemone_request(), success),
+    (systemone_request(cache_dir~), workers_success),
+    (systemone_request(cache_dir~), success),
     (
-      systemone_request(),
+      systemone_request(cache_dir~),
       b"{\"error\":\"failed\",\"model\":\"jev-latest\",\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":0.625}}}",
     ),
-    (jev_request(), systemone_success),
-    (request(), systemone_success),
+    (jev_request(cache_dir~), systemone_success),
+    (request(cache_dir~), systemone_success),
   ]
   for pair in invalid {
     let (request, body) = pair
@@ -191,9 +191,7 @@ async test "responses cannot cross wire protocols or report a provider error" {
       _,
       _,
     ) => (200, body))
-    guard capture(async fn() {
-        @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~)
-      })
+    guard capture(async fn() { @decision_kit.read(request~, now=1000, remote~) })
       is Err(@decision_kit.InvalidResponse) else {
       fail("Expected the selected protocol to reject the response")
     }

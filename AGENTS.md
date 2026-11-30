@@ -23,8 +23,10 @@ vp run ci
 The root Nix shell supplies nixfmt and enables local Git hooks through `vp config`.
 It supplies `moonbit-bin.latest` from the overlay in `flake.lock` on Apple Silicon macOS and x86-64 Linux.
 Use `nix develop .#ci` for the hook-free shell.
-Run `vp run check`, `vp run test`, `vp run build`, or `vp run package` for individual checks.
-Use `vp run fix` for formatting and supported lint fixes.
+The root `ci`, `check`, `test`, `build`, and `fix` tasks run both bindings.
+To bypass the task cache, put the option before the task name: `vp run --no-cache ci`.
+Use `typescript:ci` or `moonbit:ci` to run one binding.
+Use `vp run package` to pack only the npm artifact.
 
 Keep pnpm as the only package manager and retain the 24-hour minimum release age in strict mode.
 When upgrading Vite+, update the catalog entry and both overrides to match `vp toolchain`.

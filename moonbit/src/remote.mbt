@@ -78,36 +78,6 @@ fn gateway_authority(url : @moonurl.Url) -> Bool {
 }
 
 ///|
-fn canonical_cloudflare_endpoint(
-  protocol : Protocol,
-  url : @moonurl.Url,
-) -> Bool {
-  match protocol {
-    OpenAI if gateway_authority(url) =>
-      url.path.split("/").collect()
-      is ["", "v1", account, gateway, "openai", "decisions"] &&
-      !account.is_empty() &&
-      !gateway.is_empty()
-    JevWorkers(_) if url.host == Some("api.cloudflare.com") && url.port is None =>
-      url.path.split("/").collect()
-      is ["", "client", "v4", "accounts", account, "ai", "run"] &&
-      !account.is_empty()
-    _ => false
-  }
-}
-
-///|
-fn official_direct_endpoint(protocol : Protocol, url : @moonurl.Url) -> Bool {
-  guard url.port is None else { return false }
-  match protocol {
-    OpenAI => url.host == Some("api.openai.com") && url.path == "/v1/decisions"
-    JevSystemOne =>
-      url.host == Some("api.typesafe.ai") && url.path == "/v1/systemone"
-    JevWorkers(_) => false
-  }
-}
-
-///|
 fn remote_headers(
   request : PredicateRequest,
   remote : Remote,
@@ -115,10 +85,17 @@ fn remote_headers(
 ) -> (String, Map[String, String]) raise PredicateError {
   let { endpoint, protocol, .. } = request.connection
   let url = parse_endpoint(endpoint)
-  let canonical = canonical_cloudflare_endpoint(protocol, url)
+  let (canonical, direct) = match
+    (protocol, @endpoint_route.EndpointRoute::parse(url)) {
+    (OpenAI, Some(@endpoint_route.OpenAIGateway(_, _)))
+    | (JevWorkers(_), Some(@endpoint_route.Workers(_))) => (true, false)
+    (OpenAI, Some(@endpoint_route.OpenAIDirect))
+    | (JevSystemOne, Some(@endpoint_route.SystemOne)) => (false, true)
+    _ => (false, false)
+  }
   let trusted = match remote.endpoint {
     Some(pin) => pin == endpoint
-    None => canonical || official_direct_endpoint(protocol, url)
+    None => canonical || direct
   }
   guard trusted else { raise InvalidEndpoint }
   let gateway = gateway_authority(url)

@@ -29,6 +29,8 @@ struct Connection {
   endpoint : String
   scope : String
   model : String
+  cache_dir : @path.Path
+  ttl : Int32
 }
 
 ///|
@@ -74,8 +76,10 @@ pub fn Connection::openai(
   endpoint~ : String,
   scope~ : String,
   model~ : String,
+  cache_dir~ : @path.Path,
+  ttl~ : Int32 = 3600,
 ) -> Connection {
-  { protocol: OpenAI, endpoint, scope, model, }
+  { protocol: OpenAI, endpoint, scope, model, cache_dir, ttl, }
 }
 
 ///|
@@ -85,12 +89,14 @@ pub fn Connection::jev(
   scope~ : String,
   gateway_id? : String,
   model? : String,
+  cache_dir~ : @path.Path,
+  ttl~ : Int32 = 3600,
 ) -> Connection {
   let (protocol, model) = match gateway_id {
     Some(id) => (JevWorkers(id), model.unwrap_or("typesafe/jev"))
     None => (JevSystemOne, model.unwrap_or("jev-latest"))
   }
-  { protocol, endpoint, scope, model, }
+  { protocol, endpoint, scope, model, cache_dir, ttl, }
 }
 
 ///|

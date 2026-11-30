@@ -15,8 +15,12 @@ fn request(
   endpoint~ : String = endpoint,
   scope~ : String = "local-demo",
   input~ : String = "🌙\n東京:test",
+  cache_dir~ : @path.Path = @path.Path("tmp"),
+  ttl~ : Int32 = 60,
 ) -> @decision_kit.PredicateRequest raise {
   let connection = @decision_kit.Connection::openai(
+    cache_dir~,
+    ttl~,
     endpoint~,
     scope~,
     model="gpt-6-luna",
@@ -43,6 +47,7 @@ async test "shared predicate v1 fixture encodes supplementary characters, CJK, n
     fail("Invalid shared fixture")
   }
   let connection = @decision_kit.Connection::openai(
+    cache_dir=@path.Path("tmp"),
     endpoint=field(vector, "endpoint"),
     scope=field(vector, "scope"),
     model=field(vector, "model"),
@@ -65,11 +70,13 @@ fn fixture_predicate(
 ///|
 test "connection, predicate, and input can be reused and replaced independently" {
   let connection = @decision_kit.Connection::openai(
+    cache_dir=@path.Path("tmp"),
     endpoint~,
     scope="local-demo",
     model="gpt-6-luna",
   )
   let other_connection = @decision_kit.Connection::jev(
+    cache_dir=@path.Path("tmp"),
     endpoint="https://api.typesafe.ai/v1/systemone",
     scope="local-demo",
   )
@@ -141,11 +148,11 @@ async fn[T] capture(call : async () -> T) -> Result[T, Error] {
 }
 
 ///|
-async test "resolve posts the exact request on opt-in, persists just the cache record, and can read it offline" {
+async test "read posts the exact request on opt-in, persists just the cache record, and can read it offline" {
   let root = @fs.tmpdir(prefix="decision-kit")
   defer @fs.rmdir(root, recursive=true)
   let cache_dir = @path.Path(root) / "cache"
-  let request = request()
+  let initial = request(cache_dir~, ttl=59)
   let remote = @decision_kit.Remote::new(token="test.token_123", transport=fn(
     url,
     headers,
@@ -154,7 +161,7 @@ async test "resolve posts the exact request on opt-in, persists just the cache r
     @assertions.assert_eq(url, endpoint)
     @assertions.assert_eq(headers, {
       "cf-aig-authorization": "Bearer test.token_123",
-      "cf-aig-cache-key": "decision-v1-\{request.key()}",
+      "cf-aig-cache-key": "decision-v1-\{initial.key()}",
       "cf-aig-cache-ttl": "59",
       "cf-aig-skip-cache": "false",
       "content-type": "application/json",
@@ -173,18 +180,16 @@ async test "resolve posts the exact request on opt-in, persists just the cache r
     assert_true(body == expected)
     (200, success)
   })
-  guard capture(async fn() {
-      @decision_kit.resolve(request~, cache_dir~, ttl=59, now=1000)
-    })
+  guard capture(async fn() { @decision_kit.read(request=initial, now=1000) })
     is Err(@decision_kit.CacheMiss) else {
     fail("Expected explicit offline cache miss")
   }
   inspect(
-    @decision_kit.resolve(request~, cache_dir~, ttl=59, now=1000, remote~),
+    @decision_kit.read(request=initial, now=1000, remote~),
     content="0.75",
   )
   inspect(
-    @decision_kit.resolve(request~, cache_dir~, ttl=2592001, now=1058),
+    @decision_kit.read(request=request(cache_dir~, ttl=2592001), now=1058),
     content="0.75",
   )
   let unexpected = @decision_kit.Remote::new(token="test-token", transport=fn(
@@ -195,16 +200,14 @@ async test "resolve posts the exact request on opt-in, persists just the cache r
     fail("A valid local hit must not call the transport")
   })
   inspect(
-    @decision_kit.resolve(
-      request~,
-      cache_dir~,
-      ttl=120,
+    @decision_kit.read(
+      request=request(cache_dir~, ttl=120),
       now=1058,
       remote=unexpected,
     ),
     content="0.75",
   )
-  let slot = "\{request.key()}.json"
+  let slot = "\{initial.key()}.json"
   @assertions.assert_eq(
     @fs.readdir(cache_dir.to_string(), include_hidden=true),
     [slot],
@@ -212,14 +215,14 @@ async test "resolve posts the exact request on opt-in, persists just the cache r
   let entry = @fs.read_file((cache_dir / @path.Path(slot)).to_string())
   let expected : Json = {
     "version": 1,
-    "key": Json::string(request.key()),
+    "key": Json::string(initial.key()),
     "createdAt": 1000,
     "expiresAt": 1059,
     "probability": 0.75,
   }
   assert_true(entry.json() == expected)
   guard capture(async fn() {
-      @decision_kit.read_cached(request~, cache_dir~, ttl=120, now=1059)
+      @decision_kit.read(request=request(cache_dir~, ttl=120), now=1059)
     })
     is Err(@decision_kit.CacheMiss) else {
     fail("The stored expiry is exclusive")
@@ -227,21 +230,46 @@ async test "resolve posts the exact request on opt-in, persists just the cache r
 }
 
 ///|
+async test "a connection without a TTL reads offline for exactly one hour" {
+  let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
+  defer @fs.rmdir(cache_dir.to_string(), recursive=true)
+  let connection = @decision_kit.Connection::openai(
+    cache_dir~,
+    endpoint~,
+    scope="local-demo",
+    model="gpt-6-luna",
+  )
+  let request = @decision_kit.PredicateRequest::new(
+    connection~,
+    predicate=title_predicate,
+    input="sample",
+  )
+  let remote = @decision_kit.Remote::new(token="test-token", transport=(_, _, _) => {
+    (200, success)
+  })
+  inspect(@decision_kit.read(request~, now=1000, remote~), content="0.75")
+  inspect(@decision_kit.read(request~, now=4599), content="0.75")
+  guard capture(async fn() { @decision_kit.read(request~, now=4600) })
+    is Err(@decision_kit.CacheMiss) else {
+    fail("The default TTL must expire at 3600 seconds")
+  }
+}
+
+///|
 async test "cache-only validates timestamps, probability, key and the caller TTL" {
   let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
   defer @fs.rmdir(cache_dir.to_string(), recursive=true)
-  let request = request()
-  let key = request.key()
+  let key = request(cache_dir~).key()
   let path = (cache_dir / "\{key}.json").to_string()
   let record = "{\"version\":1,\"key\":\"\{key}\",\"createdAt\":1000,\"expiresAt\":2000,\"probability\":0}"
   @fs.write_file(path, record)
   inspect(
-    @decision_kit.read_cached(request~, cache_dir~, ttl=1, now=1000),
+    @decision_kit.read(request=request(cache_dir~, ttl=1), now=1000),
     content="0",
   )
   for now in [999L, 1060L] {
     guard capture(async fn() {
-        @decision_kit.read_cached(request~, cache_dir~, ttl=60, now~)
+        @decision_kit.read(request=request(cache_dir~), now~)
       })
       is Err(@decision_kit.CacheMiss) else {
       fail("Future and caller-expired entries must miss")
@@ -249,7 +277,7 @@ async test "cache-only validates timestamps, probability, key and the caller TTL
   }
   for ttl in [0, -1] {
     guard capture(async fn() {
-        @decision_kit.read_cached(request~, cache_dir~, ttl~, now=1000)
+        @decision_kit.read(request=request(cache_dir~, ttl~), now=1000)
       })
       is Err(@decision_kit.CacheMiss) else {
       fail("A nonpositive TTL cannot yield a cache hit")
@@ -266,7 +294,7 @@ async test "cache-only validates timestamps, probability, key and the caller TTL
     ] {
     @fs.write_file(path, invalid)
     guard capture(async fn() {
-        @decision_kit.read_cached(request~, cache_dir~, ttl=60, now=1000)
+        @decision_kit.read(request=request(cache_dir~), now=1000)
       })
       is Err(@decision_kit.InvalidCache) else {
       fail("Expected invalid cache record")
@@ -275,7 +303,7 @@ async test "cache-only validates timestamps, probability, key and the caller TTL
 }
 
 ///|
-async test "resolve rejects fallback routes, redirects, bad credentials, and invalid Decisions responses" {
+async test "read rejects fallback routes, redirects, bad credentials, and invalid Decisions responses" {
   let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
   defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let redirect = @decision_kit.Remote::new(token="test-token", transport=(
@@ -289,10 +317,8 @@ async test "resolve rejects fallback routes, redirects, bad credentials, and inv
       "https://gateway.ai.cloudflare.com:8443/v1/example/team/openai/decisions",
     ] {
     guard capture(async fn() {
-        @decision_kit.resolve(
-          request=request(endpoint=url),
-          cache_dir~,
-          ttl=60,
+        @decision_kit.read(
+          request=request(cache_dir~, endpoint=url),
           now=1000,
           remote=redirect,
         )
@@ -307,15 +333,9 @@ async test "resolve rejects fallback routes, redirects, bad credentials, and inv
   guard result is Err(@decision_kit.InvalidToken) else {
     fail("Expected invalid token rejection")
   }
-  let request = request()
+  let request = request(cache_dir~)
   guard capture(async fn() {
-      @decision_kit.resolve(
-        request~,
-        cache_dir~,
-        ttl=60,
-        now=1000,
-        remote=redirect,
-      )
+      @decision_kit.read(request~, now=1000, remote=redirect)
     })
     is Err(@decision_kit.HttpStatus(302)) else {
     fail("Expected redirects to be non-success")
@@ -328,13 +348,7 @@ async test "resolve rejects fallback routes, redirects, bad credentials, and inv
     fail("simulated network failure")
   })
   guard capture(async fn() {
-      @decision_kit.resolve(
-        request~,
-        cache_dir~,
-        ttl=60,
-        now=1000,
-        remote=failed,
-      )
+      @decision_kit.read(request~, now=1000, remote=failed)
     })
     is Err(@decision_kit.TransportFailed) else {
     fail("Expected an explicit transport failure")
@@ -354,9 +368,7 @@ async test "resolve rejects fallback routes, redirects, bad credentials, and inv
       _,
       _,
     ) => (200, body))
-    guard capture(async fn() {
-        @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~)
-      })
+    guard capture(async fn() { @decision_kit.read(request~, now=1000, remote~) })
       is Err(@decision_kit.InvalidResponse) else {
       fail("Expected malformed response rejection")
     }

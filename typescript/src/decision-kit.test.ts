@@ -418,6 +418,11 @@ describe('predicate decisions', () => {
       withEndpoint(request, 'https://gateway.ai.cloudflare.com.example.test/v1/account/team/openai/decisions'),
       withEndpoint(request, 'https://gateway.ai.cloudflare.com:8443/v1/account/team/openai/decisions'),
       withEndpoint(request, 'https://gateway.ai.cloudflare.com/v1/account/team/openai/decisions/extra'),
+      withEndpoint(request, 'https://gateway.ai.cloudflare.com/v1//team/openai/decisions'),
+      withEndpoint(request, 'https://gateway.ai.cloudflare.com/v1/account//openai/decisions'),
+      withEndpoint(request, 'https://gateway.ai.cloudflare.com/v1/account/extra/team/openai/decisions'),
+      withEndpoint(jevRequest, 'https://api.cloudflare.com/client/v4/accounts//ai/run'),
+      withEndpoint(jevRequest, 'https://api.cloudflare.com/client/v4/accounts/extra/account/ai/run'),
       withEndpoint(jevRequest, 'https://api.cloudflare.com/client/v4/accounts/account/ai/run/extra'),
     ]
     const outcomes = await Promise.all(candidates.map(async (candidate) => resolution(client, candidate)))

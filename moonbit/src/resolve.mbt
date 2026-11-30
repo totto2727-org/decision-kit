@@ -20,15 +20,14 @@ fn openai_probability(
 
 ///|
 /// Read the cache first. Use the supplied remote only on a cache miss.
-pub async fn resolve(
+pub async fn read(
   request~ : PredicateRequest,
-  cache_dir~ : @path.Path,
-  ttl~ : Int32,
   now? : Int64,
   remote? : Remote,
 ) -> Double {
+  let { cache_dir, ttl, .. } = request.connection
   let lookup_time = now.unwrap_or_else(epoch_seconds)
-  try read_cached(request~, cache_dir~, ttl~, now=lookup_time) catch {
+  try read_local_cache(request~, cache_dir~, ttl~, now=lookup_time) catch {
     PredicateError::CacheMiss => ()
     err => raise err
   } noraise {

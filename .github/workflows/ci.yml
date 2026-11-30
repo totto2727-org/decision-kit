@@ -24,7 +24,7 @@ jobs:
       - name: Verify Vite+ project
         run: |
           eval "$(nix print-dev-env "$GITHUB_WORKSPACE#ci")"
-          vp run ci
+          vp run typescript:ci
 
   moonbit:
     runs-on: ubuntu-latest

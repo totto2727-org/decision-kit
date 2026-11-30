@@ -6,8 +6,12 @@ fn jev_request(
   endpoint~ : String = jev_endpoint,
   gateway_id~ : String = "team",
   model? : String,
+  cache_dir~ : @path.Path = @path.Path("tmp"),
+  ttl~ : Int32 = 60,
 ) -> @decision_kit.PredicateRequest raise {
   let connection = @decision_kit.Connection::jev(
+    cache_dir~,
+    ttl~,
     endpoint~,
     scope="local-demo",
     gateway_id~,
@@ -27,6 +31,7 @@ async test "shared Jev v1 fixture includes Unicode text and the Gateway ID in th
     fail("Invalid shared fixture")
   }
   let connection = @decision_kit.Connection::jev(
+    cache_dir=@path.Path("tmp"),
     endpoint=field(vector, "endpoint"),
     gateway_id=field(vector, "gatewayId"),
     scope=field(vector, "scope"),
@@ -44,7 +49,7 @@ async test "Jev sends one authenticated Noul question and reuses only the matchi
   let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
   defer @fs.rmdir(cache_dir.to_string(), recursive=true)
   let gateway_id = "custom/team.name"
-  let request = jev_request(gateway_id~)
+  let request = jev_request(cache_dir~, gateway_id~)
   let calls = @ref.Ref(0)
   let remote = @decision_kit.Remote::new(token="test-token", transport=fn(
     url,
@@ -78,29 +83,16 @@ async test "Jev sends one authenticated Noul question and reuses only the matchi
       200, b"{\"success\":true,\"result\":{\"state\":\"Completed\",\"result\":{\"model\":\"jev-1.13.0\",\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":0}},\"usage\":{\"input_tokens\":42,\"output_tokens\":1}}}}",
     )
   })
-  guard capture(async fn() {
-      @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000)
-    })
+  guard capture(async fn() { @decision_kit.read(request~, now=1000) })
     is Err(@decision_kit.CacheMiss) else {
     fail("Expected an offline miss before explicitly opting in")
   }
-  inspect(
-    @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~),
-    content="0",
-  )
-  inspect(
-    @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1059, remote~),
-    content="0",
-  )
+  inspect(@decision_kit.read(request~, now=1000, remote~), content="0")
+  inspect(@decision_kit.read(request~, now=1059, remote~), content="0")
   @assertions.assert_eq(calls.val, 1)
-  let other_gateway = jev_request(gateway_id="other")
+  let other_gateway = jev_request(cache_dir~, gateway_id="other")
   guard capture(async fn() {
-      @decision_kit.read_cached(
-        request=other_gateway,
-        cache_dir~,
-        ttl=60,
-        now=1059,
-      )
+      @decision_kit.read(request=other_gateway, now=1059)
     })
     is Err(@decision_kit.CacheMiss) else {
     fail("A different Gateway cannot read the cached judgment")
@@ -111,7 +103,7 @@ async test "Jev sends one authenticated Noul question and reuses only the matchi
 async test "Jev does not send a Gateway ID that breaks HTTP header framing" {
   let cache_dir = @path.Path(@fs.tmpdir(prefix="decision-kit"))
   defer @fs.rmdir(cache_dir.to_string(), recursive=true)
-  let request = jev_request(gateway_id="team\r\nInjected: header")
+  let request = jev_request(cache_dir~, gateway_id="team\r\nInjected: header")
   let remote = @decision_kit.Remote::new(token="test-token", transport=fn(
     _,
     _,
@@ -119,9 +111,7 @@ async test "Jev does not send a Gateway ID that breaks HTTP header framing" {
   ) raise {
     fail("Never pass a header with line breaks to the transport")
   })
-  guard capture(async fn() {
-      @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~)
-    })
+  guard capture(async fn() { @decision_kit.read(request~, now=1000, remote~) })
     is Err(@decision_kit.InvalidHeaderValue) else {
     fail("Expected an HTTP header framing error")
   }
@@ -144,12 +134,12 @@ async test "Jev rejects credential destinations, incomplete jobs and invalid ans
       "https://gateway.ai.cloudflare.com/v1/example/team/openai/decisions",
       "https://api.cloudflare.com@other.test/client/v4/accounts/example/ai/run",
       "\{jev_endpoint}/other",
+      "https://api.cloudflare.com/client/v4/accounts//ai/run",
+      "https://api.cloudflare.com/client/v4/accounts/extra/account/ai/run",
     ] {
     guard capture(async fn() {
-        @decision_kit.resolve(
-          request=jev_request(endpoint=url),
-          cache_dir~,
-          ttl=60,
+        @decision_kit.read(
+          request=jev_request(cache_dir~, endpoint=url),
           now=1000,
           remote=unexpected,
         )
@@ -158,7 +148,7 @@ async test "Jev rejects credential destinations, incomplete jobs and invalid ans
       fail("Expected a fixed Jev credential destination")
     }
   }
-  let request = jev_request()
+  let request = jev_request(cache_dir~)
   for
     body in [
       b"{\"success\":false,\"result\":{\"state\":\"Completed\",\"result\":{\"model\":\"jev-1.13.0\",\"answers\":{\"accurate\":{\"type\":\"noul\",\"noul\":0}}}}}",
@@ -173,9 +163,7 @@ async test "Jev rejects credential destinations, incomplete jobs and invalid ans
       _,
       _,
     ) => (200, body))
-    guard capture(async fn() {
-        @decision_kit.resolve(request~, cache_dir~, ttl=60, now=1000, remote~)
-      })
+    guard capture(async fn() { @decision_kit.read(request~, now=1000, remote~) })
       is Err(@decision_kit.InvalidResponse) else {
       fail("Expected malformed Jev response rejection")
     }

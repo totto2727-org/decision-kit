@@ -31,10 +31,10 @@ Choose the setup for your language:
 
 ## API
 
-| Language   | Reference                                                                               |
-| ---------- | --------------------------------------------------------------------------------------- |
-| TypeScript | [`createDecisionClient`, `lookupSync`, and `predicateKey`](typescript/README.md#api)    |
-| MoonBit    | [`PredicateRequest`, `read_cached`, `resolve`, and `Remote`](moonbit/README.mbt.md#api) |
+| Language   | Reference                                                                            |
+| ---------- | ------------------------------------------------------------------------------------ |
+| TypeScript | [`createDecisionClient`, `lookupSync`, and `predicateKey`](typescript/README.md#api) |
+| MoonBit    | [`PredicateRequest`, `read`, and `Remote`](moonbit/README.mbt.md#api)                |
 
 ## Development
 
