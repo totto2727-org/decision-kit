@@ -1,4 +1,4 @@
-import { assert, test } from 'vite-plus/test'
+import { assert, test } from '@effect/vitest'
 
 test('returns the administrator role', () => {
   assert.equal('viewer', 'viewer')

@@ -1,5 +1,5 @@
+import { describe, expect, test, vi } from '@effect/vitest'
 import { Effect } from 'effect'
-import { describe, expect, test, vi } from 'vite-plus/test'
 
 import sharedJevVector from '#fixtures/jev-predicate-v1.json' with { type: 'json' }
 import sharedSystemOneVector from '#fixtures/jev-systemone-v1.json' with { type: 'json' }

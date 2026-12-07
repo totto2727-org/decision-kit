@@ -132,12 +132,17 @@ export const fetchDecision = (request: PredicateRequest, options: RemoteOptions,
     return yield* readResponse(request, response, wire.url)
   }).pipe(
     Effect.scoped,
+    // oxlint-disable-next-line rules/no-effect-provide -- HTTP boundary enforces redirect rejection without leaking transport configuration to callers.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error' }),
+    // oxlint-disable-next-line rules/no-effect-provide -- HTTP boundary disables tracer header propagation for external decision requests.
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    // oxlint-disable-next-line rules/no-effect-provide -- HTTP boundary redacts Cloudflare AI Gateway credentials from request diagnostics.
     Effect.updateService(Headers.CurrentRedactedNames, (names) => [...names, 'cf-aig-authorization']),
     Effect.timeoutOrElse({ duration: '90 seconds', orElse: () => Effect.fail(networkError()) }),
   )
   return Predicate.isNullish(options.httpClient)
-    ? run.pipe(Effect.provide(FetchHttpClient.layer))
-    : run.pipe(Effect.provideService(HttpClient.HttpClient, options.httpClient))
+    ? // oxlint-disable-next-line rules/no-effect-provide -- Public client supplies the default FetchHttpClient layer at the request boundary.
+      run.pipe(Effect.provide(FetchHttpClient.layer))
+    : // oxlint-disable-next-line rules/no-effect-provide -- Public client supplies the caller-provided HttpClient at the request boundary.
+      run.pipe(Effect.provideService(HttpClient.HttpClient, options.httpClient))
 }

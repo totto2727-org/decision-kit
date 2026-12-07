@@ -40,6 +40,7 @@ export const hashRequest = ({ connection, input, predicate }: PredicateRequest):
   const fields = [...keyPrefix(connection), connection.model, predicate.name, predicate.instructions, input]
   const inputBytes = encoder.encode(fields.map((field) => `${encoder.encode(field).byteLength}:${field}`).join(''))
   return Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, inputBytes)).pipe(
+    // oxlint-disable-next-line rules/no-effect-provide -- Public cache key hashing is self-contained and wires NodeCrypto at this boundary.
     Effect.provide(NodeCrypto.layerDigest),
   )
 }
@@ -52,7 +53,10 @@ export const cacheSlot = (cacheDir: string, ttl: number, request: PredicateReque
     const key = yield* hashRequest(request)
     const dir = paths.resolve(cacheDir)
     return { dir, key, path: paths.join(dir, `${key}.json`), ttl }
-  }).pipe(Effect.provide(NodePath.layer))
+  }).pipe(
+    // oxlint-disable-next-line rules/no-effect-provide -- Public cache slot resolution is self-contained and wires NodePath at this boundary.
+    Effect.provide(NodePath.layer),
+  )
 
 const readRecord = (path: string): Effect.Effect<typeof CacheRecord.Type, DecisionError, FileSystem.FileSystem> =>
   Effect.gen(function* () {
@@ -96,6 +100,7 @@ const checkRecord = (record: typeof CacheRecord.Type, key: string, ttl: number):
 export const readCache = ({ path, key, ttl }: CacheSlot): Decision =>
   readRecord(path).pipe(
     Effect.flatMap((record) => checkRecord(record, key, ttl)),
+    // oxlint-disable-next-line rules/no-effect-provide -- Public cache read is self-contained and wires NodeFileSystem at this boundary.
     Effect.provide(NodeFileSystem.layer),
   )
 
@@ -125,7 +130,12 @@ export const readSnapshot = (cacheDir: string, ttl: number): Effect.Effect<(key:
         onSuccess: (value) => checkRecord(value, key, ttl),
       })
     }
-  }).pipe(Effect.provide(NodeFileSystem.layer), Effect.provide(NodePath.layer))
+  }).pipe(
+    // oxlint-disable-next-line rules/no-effect-provide -- Public snapshot loader is self-contained and wires NodeFileSystem at this boundary.
+    Effect.provide(NodeFileSystem.layer),
+    // oxlint-disable-next-line rules/no-effect-provide -- Public snapshot loader is self-contained and wires NodePath at this boundary.
+    Effect.provide(NodePath.layer),
+  )
 
 export const writeCache = (slot: CacheSlot, probability: number): Effect.Effect<void, DecisionError> =>
   Effect.gen(function* () {
@@ -147,7 +157,9 @@ export const writeCache = (slot: CacheSlot, probability: number): Effect.Effect<
   }).pipe(
     Effect.scoped,
     Effect.uninterruptible,
+    // oxlint-disable-next-line rules/no-effect-provide -- Public cache write is self-contained and wires NodeFileSystem at this boundary.
     Effect.provide(NodeFileSystem.layer),
+    // oxlint-disable-next-line rules/no-effect-provide -- Public cache write is self-contained and wires NodePath at this boundary.
     Effect.provide(NodePath.layer),
     Effect.mapError(() => decisionError('cache-write', 'Could not write the local predicate decision.')),
   )

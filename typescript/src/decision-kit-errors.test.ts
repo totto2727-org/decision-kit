@@ -1,6 +1,6 @@
+import { describe, expect, test, vi } from '@effect/vitest'
 import { Effect, Result } from 'effect'
 import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
-import { describe, expect, test, vi } from 'vite-plus/test'
 
 import {
   answer,
@@ -238,6 +238,7 @@ describe('predicate decisions: malformed and HTTP responses', () => {
       { ...answerBody, answers: [{ ...answer, probability: '0.75' }] },
     ]
     const jevResults = [
+      // oxlint-disable-next-line rules/no-empty-object -- Wire fixture tests Jev's malformed empty answers map payload.
       { ...jevCompleted.result, answers: {} },
       { ...jevCompleted.result, answers: { wrong: jevAnswer } },
       { ...jevCompleted.result, answers: { urgent: jevAnswer, wrong: jevAnswer } },

@@ -1,5 +1,5 @@
+import { afterEach, describe, expect, test, vi } from '@effect/vitest'
 import { Effect, Result } from 'effect'
-import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 
 import {
   answerBody,

@@ -1,9 +1,9 @@
 import { NodeFileSystem, NodePath } from '@effect/platform-node'
+import { expect } from '@effect/vitest'
 import { Effect, Exit, FileSystem, Match, Option, Path, Predicate, Scope } from 'effect'
 import type { Result } from 'effect'
 import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
 import type { HttpClientRequest } from 'effect/http'
-import { expect } from 'vite-plus/test'
 
 import { createDecisionClient } from './decision-kit.ts'
 import type {
@@ -70,6 +70,7 @@ export const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> =>
   Effect.runPromise(effect)
 
 const services = Effect.all({ fileSystem: FileSystem.FileSystem, paths: Path.Path })
+// oxlint-disable-next-line rules/no-effect-provide -- Test helper wires Node filesystem and path services once for temporary cache fixtures.
 export const { fileSystem, paths } = await run(services.pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer])))
 
 export const useCache = async (onTestFinished: (cleanup: () => Promise<void>) => void): Promise<string> =>
@@ -77,6 +78,7 @@ export const useCache = async (onTestFinished: (cleanup: () => Promise<void>) =>
     Effect.gen(function* () {
       const scope = yield* Scope.make()
       onTestFinished(async () => run(Scope.close(scope, Exit.void)))
+      // oxlint-disable-next-line rules/no-effect-provide -- Test helper attaches the temporary directory lifetime to the Vitest cleanup scope.
       return yield* fileSystem.makeTempDirectoryScoped({ prefix: 'decision-kit-test-' }).pipe(Scope.provide(scope))
     }),
   )
@@ -91,7 +93,7 @@ export type MockTransport = (request: HttpClientRequest.HttpClientRequest, url: 
 export const remoteClient = (
   cacheDir: string,
   transport: MockTransport,
-  options: Readonly<{ endpoint?: string; gatewayToken?: string; remoteCache?: RemoteCache }> = {},
+  options?: Readonly<{ endpoint?: string; gatewayToken?: string; remoteCache?: RemoteCache }>,
 ): DecisionClient =>
   createDecisionClient({
     ...options,

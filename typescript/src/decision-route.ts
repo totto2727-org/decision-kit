@@ -63,7 +63,9 @@ const authHeaders = (
   gateway: boolean,
 ): Record<string, string> => {
   const bearer = `Bearer ${token}`
-  const additional = Predicate.isNullish(gatewayToken) ? {} : { 'cf-aig-authorization': `Bearer ${gatewayToken}` }
+  const additional = Predicate.isNullish(gatewayToken)
+    ? undefined
+    : { 'cf-aig-authorization': `Bearer ${gatewayToken}` }
   if (connection.provider === 'jev' && Predicate.isNotNullish(connection.gatewayId)) {
     return { authorization: bearer, 'cf-aig-gateway-id': connection.gatewayId, ...additional }
   }

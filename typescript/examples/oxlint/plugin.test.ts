@@ -1,10 +1,10 @@
 import { NodeServices } from '@effect/platform-node'
+import { describe, expect, test } from '@effect/vitest'
 import { createDecisionClient } from '@totto2727/decision-kit'
 import type { DecisionError, PredicateRequest } from '@totto2727/decision-kit'
 import { Effect, FileSystem, Path, Stream } from 'effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
-import { describe, expect, test } from 'vite-plus/test'
 
 import { requestForTestTitle } from './request.ts'
 
@@ -67,7 +67,12 @@ const lintExample = Effect.gen(function* () {
     { status: child.exitCode, stderr: collectText(child.stderr), stdout: collectText(child.stdout) },
     { concurrency: 'unbounded' },
   )
-}).pipe(Effect.scoped, Effect.timeout('10 seconds'), Effect.provide(NodeServices.layer))
+}).pipe(
+  Effect.scoped,
+  Effect.timeout('10 seconds'),
+  // oxlint-disable-next-line rules/no-effect-provide -- Integration test harness provides NodeServices to run the Oxlint CLI process.
+  Effect.provide(NodeServices.layer),
+)
 
 describe('real Oxlint visitor', () => {
   test('distinguishes a low-probability decision from missing evidence', async () => {
