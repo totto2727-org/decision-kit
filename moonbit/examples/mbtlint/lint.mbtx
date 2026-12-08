@@ -1,0 +1,47 @@
+---
+import {
+  "moonbitlang/async@0.22.9",
+  "moonbitlang/core/path",
+  "moonbitlang/x@0.5.7/fs",
+  "totto2727/decision-kit@0.1.0" @decision,
+  "totto2727/mbtlint@0.1.0/core" @mbtlint,
+}
+---
+
+///|
+fn review_test_title(input : String, probability : Double) -> @mbtlint.Rule {
+  @mbtlint.Rule("review/test-title", ctx => {
+    @mbtlint.Listener(on_decl=decl => {
+      if ctx.source == input &&
+        probability < 0.1 &&
+        decl is TopTest(name=Some((_, name_loc)), ..) {
+        (ctx.report)(
+          name_loc, "Review whether the test title describes the assertion.",
+        )
+      }
+    })
+  })
+}
+
+///|
+async fn main {
+  let path = "sample_test.mbt"
+  let connection = @decision.Connection::openai(
+    endpoint="https://api.openai.com/v1/decisions",
+    scope="local-demo",
+    model="gpt-6-luna",
+    cache_dir=@path.Path("tmp/cache"),
+  )
+  let predicate : @decision.Predicate = {
+    name: "accurate",
+    instructions: "Does the test title describe its assertion?",
+  }
+  let input = @fs.read_file_to_string(path)
+  let request = @decision.PredicateRequest::new(connection~, predicate~, input~)
+  let probability = @decision.read(request~)
+  let config = @mbtlint.Config().with_rule(
+    review_test_title(input, probability),
+  )
+  let app = @mbtlint.engine(config~, discover=fn() { [path] })
+  app.run()
+}
