@@ -1,12 +1,16 @@
 {
-  description = "A simple Vite+ library development environment";
+  description = "Decision Kit development environment";
 
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.1";
+    moonbit-overlay = {
+      url = "github:moonbit-community/moonbit-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { nixpkgs, ... }:
+    { nixpkgs, moonbit-overlay, ... }:
     let
       supportedSystems = [
         "aarch64-darwin"
@@ -21,6 +25,7 @@
         let
           pkgs = import nixpkgs {
             inherit system;
+            overlays = [ moonbit-overlay.overlays.default ];
           };
         in
         rec {
@@ -30,9 +35,11 @@
           default = pkgs.mkShell {
             packages = [
               pkgs.nixfmt
+            ]
+            ++ pkgs.lib.optionals (builtins.hasAttr system moonbit-overlay.packages) [
+              pkgs.moonbit-bin.latest
             ];
             shellHook = ''
-              # Enable Git Hook
               vp config
             '';
           };

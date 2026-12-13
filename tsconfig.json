@@ -4,7 +4,11 @@
     "target": "ESNext",
     "module": "NodeNext",
     "noEmit": true,
+    "paths": {
+      "#fixtures/*": ["./moonbit/fixtures/*"],
+      "@totto2727/decision-kit": ["./typescript/src/decision-kit.ts"]
+    },
     "types": ["node"]
   },
-  "include": ["*.ts", "*.tsx", "src/**/*.ts", "src/**/*.tsx"]
+  "include": ["*.ts", "moonbit/*.ts", "typescript/**/*.ts"]
 }

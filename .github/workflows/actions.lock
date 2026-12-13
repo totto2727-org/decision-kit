@@ -6,6 +6,9 @@ workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7.0.1'
         - 'totto2727-org/monorepo@main'
+    '.github/workflows/publish.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'totto2727-org/monorepo@main'
     '.github/workflows/verify-lockfile.yaml':
         - 'actions/checkout@v7.0.1'
         - 'github/gh-actions-lock@verify/v0.5.1'
@@ -37,6 +40,18 @@ dependencies:
         commit: 'sha1-5fa07d19c267d19e29f4341f10fdf7f516375038'
         owner_id: 9919
         repo_id: 1217640442
+    'hustcer/setup-moonbit@618b32d610fecdbe9069cefcc01b7bcdb03ede29':
+        ref: 'v1.26'
+        commit: 'sha1-618b32d610fecdbe9069cefcc01b7bcdb03ede29'
+        owner_id: 1161607
+        repo_id: 712962984
+        uses:
+            - 'hustcer/setup-nu@v3.30'
+    'hustcer/setup-nu@v3.30':
+        ref: 'v3.30'
+        commit: 'sha1-1b8faed9a8ff673c8ce0beae243e0b72d0787241'
+        owner_id: 1161607
+        repo_id: 486109928
     'totto2727-org/monorepo@main':
         ref: 'main'
         commit: 'sha1-17193eb149762febddf1ce3691ccdbed2a6bf42a'
@@ -45,6 +60,7 @@ dependencies:
         uses:
             - 'determinatesystems/determinate-nix-action@d807decd753207f0fad037e6bef17ded35c92b04'
             - 'determinatesystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7'
+            - 'hustcer/setup-moonbit@618b32d610fecdbe9069cefcc01b7bcdb03ede29'
             - 'voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76'
     'voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76':
         ref: 'v1.22.0'

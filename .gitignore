@@ -11,3 +11,6 @@ tmp/
 result
 result-*
 *.tgz
+_build/
+.mooncakes/
+pkg.generated.mbti
